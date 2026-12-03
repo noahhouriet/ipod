@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="iPod">
 <meta name="theme-color" content="#DCDCDD">
 <link rel="apple-touch-icon" href="icon.png">
@@ -44,7 +44,7 @@ svg{display:block}
 /* Statusleiste */
 #bar{flex:none;height:26px;display:flex;align-items:center;gap:8px;padding:0 8px;border-bottom:1px solid #6A6A6A;
   background:linear-gradient(#FDFDFD 0%,#E7E7E7 42%,#D8D8D8 47%,#ABABAB 100%)}
-#title{flex:1;min-width:0;font:700 15px/1 "Helvetica Neue",Helvetica,Arial,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#title{flex:1;min-width:0;padding:2px 0;font:700 15px/1.3 "Helvetica Neue",Helvetica,Arial,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #pp svg{width:12px;height:14px}
 #batt{width:28px;height:14px;display:none}
 
@@ -60,7 +60,7 @@ svg{display:block}
 .hasSb .sb{display:block}
 
 .row{height:31px;display:flex;align-items:center;gap:6px;padding:0 8px;background:#fff;color:#000;font:700 18px/1 "Helvetica Neue",Helvetica,Arial,sans-serif}
-.row .a{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .a{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3;padding-bottom:1px}
 .row .v{flex:none;font-size:16px;color:#1b7fd8}
 .row .ch{flex:none;width:9px;height:14px;display:none}
 .row.on{color:#fff;background:linear-gradient(#3EABE3,#37A0E0,#2C97DC,#218CD6,#1584D3);
@@ -72,8 +72,8 @@ svg{display:block}
 .th img{width:100%;height:100%;object-fit:cover}
 .th svg{width:22px;height:22px}
 .row.t2 .tx{flex:1;min-width:0;padding:0 8px 0 12px}
-.row.t2 .a{display:block;font-size:17px;line-height:1.2}
-.row.t2 .b{display:block;font-size:14px;line-height:1.2;color:#000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row.t2 .a{display:block;font-size:17px;line-height:1.3}
+.row.t2 .b{display:block;font-size:14px;line-height:1.3;color:#000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row.t2 .ch{margin-right:8px}
 .status{height:31px;display:grid;place-items:center;padding:0 10px;text-align:center;color:#6b6b6b;font:700 15px "Helvetica Neue",Helvetica,Arial,sans-serif}
 
@@ -94,9 +94,9 @@ svg{display:block}
 .np .cv img{width:100%;height:100%;object-fit:cover}
 .np .cv svg{width:60px;height:60px}
 .np .info{position:absolute;left:196px;right:12px;top:calc((100% - 56px) / 2 - 105px);height:194px;display:flex;flex-direction:column;justify-content:center;gap:3px}
-.np .t1{font:700 20px/1.12 "Helvetica Neue",Helvetica,Arial,sans-serif;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.np .t2,.np .t3,.np .t4{font:700 16px/1.2 "Helvetica Neue",Helvetica,Arial,sans-serif;color:#4D4D4D;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.np .t5{font:700 12px/1.2 "Helvetica Neue",Helvetica,Arial,sans-serif;color:#8a8a8a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
+.np .t1{font:700 20px/1.22 "Helvetica Neue",Helvetica,Arial,sans-serif;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.np .t2,.np .t3,.np .t4{font:700 16px/1.3 "Helvetica Neue",Helvetica,Arial,sans-serif;color:#4D4D4D;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.np .t5{font:700 12px/1.3 "Helvetica Neue",Helvetica,Arial,sans-serif;color:#8a8a8a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
 .np .bot{position:absolute;left:14px;right:14px;bottom:20px;height:16px;display:flex;align-items:center;gap:10px;font:700 15px "Helvetica Neue",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums}
 .pbar{position:relative;flex:1;height:12px;background:linear-gradient(#e9e9e9,#fafafa);box-shadow:inset 0 0 0 1px #b9b9b9}
 .pbar i{position:absolute;left:1px;top:1px;bottom:1px;min-width:3px;background:linear-gradient(#86ABFF,#6B99F5,#3D89EB 50%,#3698F9,#37B0FF,#5CBBFF)}
@@ -110,12 +110,12 @@ svg{display:block}
   transition:transform .28s ease,opacity .28s;-webkit-box-reflect:below 1px linear-gradient(transparent 68%,rgba(255,255,255,.4));backface-visibility:hidden}
 .cov img{width:100%;height:100%;object-fit:cover}
 .cov svg{width:50px;height:50px}
-.cfinfo{position:absolute;left:12px;right:12px;top:calc(50% + 80px);text-align:center;font:700 16px/1.25 "Helvetica Neue",Helvetica,Arial,sans-serif}
+.cfinfo{position:absolute;left:12px;right:12px;top:calc(50% + 78px);text-align:center;font:700 16px/1.3 "Helvetica Neue",Helvetica,Arial,sans-serif}
 .cfinfo div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cfl{position:absolute;left:50px;top:8px;width:300px;bottom:0;background:#fff;border:1px solid #9a9a9a;border-bottom:0;z-index:999;
   display:flex;flex-direction:column;transform-origin:50% 40%;animation:flipin .32s ease both}
 @keyframes flipin{from{transform:perspective(700px) rotateY(-90deg) scale(.55);opacity:.3}to{transform:none;opacity:1}}
-.cfl .hd{flex:none;background:#7194B1;color:#fff;padding:4px 8px;font:700 20px/1.2 "Helvetica Neue",Helvetica,Arial,sans-serif}
+.cfl .hd{flex:none;background:#7194B1;color:#fff;padding:4px 8px;font:700 20px/1.3 "Helvetica Neue",Helvetica,Arial,sans-serif}
 .cfl .hd div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cfl .hd div+div{font-size:18px}
 .cfl .list{position:relative;inset:auto;flex:1}
@@ -574,11 +574,20 @@ function mainItems(){
     {title:'Music', push:musicMenu},
     {title:'Cover Flow', push:coverFlow},
     {title:'Settings', push:settingsMenu},
-    {title:'Shuffle Songs', chev:false, run:async () => {
-      await run(() => api('PUT', '/me/player/shuffle', {query:{state:'true'}}));
-      await playCtx(collection(), null) }}];
+    {title:'Shuffle Songs', chev:false, run:shuffleSongs}];
   if(P.state?.item) items.push({title:'Now Playing', np:true});
   return items;
+}
+/* Zufälliger Startsong aus den Lieblingssongs, danach mischt Spotify weiter */
+async function shuffleSongs(){
+  if(!collection()){ toast('Konto wird noch geladen – gleich nochmals'); return }
+  let total = 0;
+  try{ total = (await get('/me/tracks', {limit:1}))?.total || 0 }catch{}
+  if(!await run(() => api('PUT', '/me/player/shuffle', {query:{state:'true'}}))) return;
+  const body = {context_uri:collection()};
+  if(total) body.offset = {position:Math.floor(Math.random() * total)};
+  const ok = await run(() => api('PUT', '/me/player/play', {json:body}));
+  if(ok){ api('PUT', '/me/player/shuffle', {query:{state:'true'}}).catch(() => {}); refreshSoon(); showNP() }
 }
 function mainMenu(){ return Menu('iPod', {style:'split', items:mainItems(), isMain:true}) }
 function musicMenu(){
@@ -719,6 +728,8 @@ function coverFlow(){
 function buildCF(s, pane){
   pane.innerHTML = '<div class="cf"><div class="stage"></div><div class="cfinfo"><div class="t"></div><div class="u"></div></div></div>';
   s.cfEl = pane.firstChild; s.stage = pane.querySelector('.stage'); s.covers = new Map();
+  // Beim Zurückkommen (z. B. aus Now Playing) ist die Songliste zu, das Rad blättert wieder durch die Cover
+  s.open = false; s.panel = null; s.panelList = null;
   s.stage.addEventListener('click', e => {
     if(!touchOn || s.open) return;
     const c = e.target.closest('.cov'); if(!c) return;
@@ -959,7 +970,7 @@ W.addEventListener('pointercancel', endWheel);
 
 /* ---------- Gehäuse-Layout (Proportionen des iPod classic) ---------- */
 function layout(){
-  // Positionen wie in der ersten Version: Display oben (92 % breit, 47 % hoch), Rad mittig im Platz darunter
+  // Display wie in der ersten Version (92 % breit, 47 % hoch, knapp unter der Statusleiste); Rad im unteren Bereich
   const vw = innerWidth, vh = innerHeight;
   const cs = getComputedStyle(document.documentElement);
   const st = parseFloat(cs.getPropertyValue('--sat')) || 0, sb = parseFloat(cs.getPropertyValue('--sab')) || 0;
@@ -967,9 +978,9 @@ function layout(){
   const scale = sw / 400;
   Object.assign($('#scr').style, {width:sw + 'px', height:sh + 'px', left:(vw - sw) / 2 + 'px', top:top + 'px'});
   Object.assign($('#screen').style, {transform:`scale(${scale})`, height:(sh / scale) + 'px'});
-  const wd = Math.min(vw * .70, vh * .36);
+  const wd = Math.min(vw * .72, vh * .37);
   const free = vh - sb - (top + sh);
-  Object.assign(W.style, {width:wd + 'px', height:wd + 'px', left:(vw - wd) / 2 + 'px', top:(top + sh + (free - wd) / 2) + 'px'});
+  Object.assign(W.style, {width:wd + 'px', height:wd + 'px', left:(vw - wd) / 2 + 'px', top:(top + sh + (free - wd) * .68) + 'px'});
 }
 document.documentElement.style.setProperty('--sat', 'env(safe-area-inset-top)');
 document.documentElement.style.setProperty('--sab', 'env(safe-area-inset-bottom)');
