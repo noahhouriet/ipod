@@ -273,6 +273,7 @@ async function finishLogin(href){
 }
 function logout(rebuild = true){
   access = null; refreshTok = null; user = null; LS.del('kr_refresh');
+  DB.clear(); libKeys.forEach(k => delete LIB[k]); Object.values(C).forEach(c => { c.items = null; c.done = true }); lastSync = 0;
   stopPolling(); P.state = null;
   if(rebuild){ stack.length = 0; stack.push(mainMenu()); show(0); onPlayer() }
 }
@@ -437,7 +438,7 @@ function renderRows(s, reset = false){
   list.querySelector('.status')?.remove();
   const start = list.children.length;
   if(start < s.items.length) list.insertAdjacentHTML('beforeend', s.items.slice(start).map((it, k) => rowHTML(s, it, start + k)).join(''));
-  const st = s.loading ? (s.loadingText || 'Loading…') : (!s.items.length && s.msg) ? s.msg : null;
+  const st = s.loading ? (s.loadingText || 'Loading…') : (!s.items.length && s.msg) ? s.msg : s.syncing ? (s.items.length ? 'Loading more…' : 'Loading…') : null;
   if(st) list.insertAdjacentHTML('beforeend', `<div class="status">${esc(st)}</div>`);
   requestAnimationFrame(() => updateSb(s));
 }
@@ -469,7 +470,7 @@ async function loadMore(s){
   try{
     const [items, next] = await s.loader(s.cursor, s);
     s.items.push(...items); s.cursor = next; s.done = !next;
-    if(!s.items.length) s.msg = 'Nothing here';
+    if(!s.items.length && !s.syncing) s.msg = 'Nothing here';
   }catch(e){ s.msg = describe(e); s.done = true }
   s.loading = false;
   if(s.kind === 'menu') renderRows(s); else renderCF(s);
@@ -485,17 +486,231 @@ function push(s){ stack.push(s); show(1) }
 function pop(){ if(stack.length < 2) return; stack.pop(); show(-1) }
 function showNP(){ if(top().kind !== 'np') push({kind:'np'}) }
 
-/* ---------- Bilder rechts im Menü (schwenkend wie beim 6G) ---------- */
-let artPool = [], artLoading = false;
-async function loadArtPool(){
-  if(artLoading || artPool.length || !refreshTok) return;
-  artLoading = true;
+/* ---------- Bibliothek: dauerhaft auf dem iPhone gespeichert, nur Änderungen werden nachgeladen ---------- */
+const DB = (() => {
+  let dbp = null;
+  const open = () => dbp ||= new Promise((res, rej) => {
+    const r = indexedDB.open('ipod-lib', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  const tx = async (mode, fn) => {
+    const db = await open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('kv', mode); const req = fn(t.objectStore('kv'));
+      t.oncomplete = () => res(req?.result); t.onerror = () => rej(t.error);
+    });
+  };
+  return {
+    get:k => tx('readonly', s => s.get(k)).catch(() => undefined),
+    set:(k, v) => tx('readwrite', s => s.put(v, k)).catch(() => {}),
+    clear:() => tx('readwrite', s => s.clear()).catch(() => {})
+  };
+})();
+const slimImgs = ims => (ims || []).map(i => ({url:i.url}));
+const slimTrack = t => t && ({name:t.name, uri:t.uri, type:t.type, duration_ms:t.duration_ms, track_number:t.track_number, is_local:t.is_local,
+  artists:(t.artists || []).map(a => ({name:a.name, uri:a.uri})),
+  album:t.album && {name:t.album.name, uri:t.album.uri, id:t.album.id, images:slimImgs(t.album.images), total_tracks:t.album.total_tracks}});
+const slimAlbum = (a, withTracks) => ({id:a.id, name:a.name, uri:a.uri, images:slimImgs(a.images), total_tracks:a.total_tracks,
+  artists:(a.artists || []).map(x => ({name:x.name, uri:x.uri, id:x.id})),
+  ...(withTracks ? {tracks:(a.tracks?.items || []).filter(t => t?.uri).map(slimTrack), tracksNext:a.tracks?.next || null} : {})});
+const slimEp = e => ({name:e.name, uri:e.uri, release_date:e.release_date, duration_ms:e.duration_ms, images:slimImgs(e.images), resume_point:{fully_played:!!e.resume_point?.fully_played}});
+
+const LIB = {};
+let libReady = null;
+const libKeys = ['liked', 'albums', 'playlists', 'artists', 'shows', 'plItems'];
+function libLoad(){
+  return libReady ||= Promise.all(libKeys.map(async k => { const v = await DB.get(k); if(v) LIB[k] = v }));
+}
+
+/* Eine Sammlung (Lieblingssongs, Alben, …): zeigt sofort den gespeicherten Stand und holt Neues von vorne */
+class Coll{
+  constructor(key, o){ Object.assign(this, o); this.key = key; this.done = true; this.items = null }
+  view(){ return this.items || LIB[this.key]?.items || [] }
+  async begin(){
+    this.cache = LIB[this.key] || null; this.done = false; this.fresh = []; this.hit = false; this.restart = false; this.pages = 0;
+    this.mode = this.cache?.complete && this.incremental ? 'inc' : 'full';
+    const p = this.pick(await get(this.path, this.q));
+    this.total = p.total; this.next = p.next;
+    const c = this.cache, first = p.items[0];
+    if(this.mode === 'inc' && c.total === p.total && c.items[0] && first && this.keyOf(first) === c.items[0].k && this.addedOf(first) === c.items[0].added){
+      this.items = c.items; this.done = true; notifyLib(this.key); return;   // nichts geändert
+    }
+    this.take(p.items);
+  }
+  take(raw){
+    const f = this.cache?.items?.[0];
+    for(const x of raw){
+      const k = this.keyOf(x); if(!k) continue;
+      if(this.mode === 'inc' && f && k === f.k && this.addedOf(x) === f.added){ this.hit = true; break }
+      this.fresh.push({k, added:this.addedOf?.(x) || '', d:this.slim(x)});
+    }
+    const merged = () => { const seen = new Set(this.fresh.map(e => e.k)); return this.fresh.concat((this.cache?.items || []).filter(e => !seen.has(e.k))) };
+    if(this.mode === 'inc' && this.hit){
+      const all = merged();
+      if(all.length === this.total){ this.items = all; this.finish(); return }
+      // Etwas wurde entfernt: komplett neu abgleichen, bis dahin bleibt die alte Liste sichtbar
+      this.items = all; this.mode = 'full'; this.fresh = []; this.restart = true;
+    } else {
+      this.items = merged();
+      if(!this.next) { this.finish(); return }
+    }
+    notifyLib(this.key);
+  }
+  async step(){
+    if(this.done) return;
+    if(this.restart){
+      this.restart = false; this.cache = null;
+      const p = this.pick(await get(this.path, this.q)); this.total = p.total; this.next = p.next; this.take(p.items); return;
+    }
+    if(!this.next){ this.finish(); return }
+    const p = this.pick(await get(this.next)); this.next = p.next; this.take(p.items);
+    if(++this.pages % 4 === 0 && !this.done && this.mode === 'full' && !LIB[this.key]?.complete) this.save(false);
+  }
+  finish(){
+    this.done = true;
+    if(this.mode === 'full' || !this.hit) this.items = this.fresh.slice();
+    this.save(true); notifyLib(this.key);
+  }
+  save(complete){ LIB[this.key] = {total:this.total, items:complete ? this.items : this.fresh.slice(), complete}; DB.set(this.key, LIB[this.key]) }
+}
+const C = {
+  liked:new Coll('liked', {path:'/me/tracks', q:{limit:50}, incremental:true,
+    pick:p => ({items:(p.items || []).filter(x => x?.track?.uri && !x.track.is_local), next:p.next, total:p.total}),
+    keyOf:x => x.track.uri, addedOf:x => x.added_at, slim:x => slimTrack(x.track)}),
+  albums:new Coll('albums', {path:'/me/albums', q:{limit:50}, incremental:true,
+    pick:p => ({items:(p.items || []).filter(x => x?.album?.id), next:p.next, total:p.total}),
+    keyOf:x => x.album.id, addedOf:x => x.added_at, slim:x => slimAlbum(x.album, true)}),
+  playlists:new Coll('playlists', {path:'/me/playlists', q:{limit:50}, incremental:false,
+    pick:p => ({items:(p.items || []).filter(x => x?.id), next:p.next, total:p.total}),
+    keyOf:x => x.id, slim:pl => ({id:pl.id, name:pl.name, uri:pl.uri, images:slimImgs(pl.images), snapshot_id:pl.snapshot_id,
+      owner:{id:pl.owner?.id, display_name:pl.owner?.display_name}})}),
+  artists:new Coll('artists', {path:'/me/following', q:{type:'artist', limit:50}, incremental:false,
+    pick:r => ({items:(r.artists?.items || []).filter(x => x?.id), next:r.artists?.next, total:r.artists?.total}),
+    keyOf:x => x.id, slim:a => ({id:a.id, name:a.name, uri:a.uri, images:slimImgs(a.images)})}),
+  shows:new Coll('shows', {path:'/me/shows', q:{limit:20}, incremental:true,
+    pick:p => ({items:(p.items || []).filter(x => x?.show?.id), next:p.next, total:p.total}),
+    keyOf:x => x.show.id, addedOf:x => x.added_at,
+    slim:x => ({id:x.show.id, name:x.show.name, uri:x.show.uri, images:slimImgs(x.show.images), total_episodes:x.show.total_episodes})})
+};
+const own = pl => !user || pl.owner?.id === user.id;
+
+let syncing = false, lastSync = 0, plSyncing = false;
+async function syncLibrary(force = false){
+  if(syncing || !refreshTok) return;
+  if(!force && Date.now() - lastSync < 3 * 60 * 1000) return;
+  syncing = true;
   try{
-    const p = await get('/me/albums', {limit:30});
-    artPool = (p.items || []).map(x => img(x?.album?.images, true)).filter(Boolean).sort(() => Math.random() - .5);
-  }catch{}
-  artLoading = false;
-  stack.forEach(s => s.artEl && startArt(s));
+    await libLoad();
+    try{ await recent() }catch{}                                   // 1. zuletzt gehört
+    const colls = [C.liked, C.albums, C.playlists, C.artists, C.shows];
+    for(const c of colls){ try{ await c.begin() }catch{ c.done = true } }   // 2. neueste Einträge jeder Sammlung
+    for(let more = true; more; ){                                   // 3. der Rest, abwechselnd Seite für Seite
+      more = false;
+      for(const c of colls) if(!c.done){ try{ await c.step() }catch{ c.done = true } more = more || !c.done }
+    }
+    await syncPlaylistItems();                                     // 4. Songs der Playlists (zuletzt gehörte zuerst)
+    await fillAlbumTracks();
+  } finally {
+    syncing = false; lastSync = Date.now();
+    libKeys.forEach(notifyLib);
+  }
+}
+async function syncPlaylistItems(){
+  plSyncing = true;
+  LIB.plItems ||= {};
+  const pls = C.playlists.view().map(e => e.d).filter(own);
+  let rank = new Map();
+  try{ (await recent()).forEach((e, i) => { const u = e.context?.type === 'playlist' ? e.context.uri : null; if(u && !rank.has(u)) rank.set(u, i) }) }catch{}
+  pls.sort((a, b) => (rank.get(a.uri) ?? 1e9) - (rank.get(b.uri) ?? 1e9));
+  for(const pl of pls){
+    const c = LIB.plItems[pl.id];
+    if(c && (pl.snapshot_id ? c.snap === pl.snapshot_id : Date.now() - c.at < 864e5)) continue;   // unverändert
+    try{
+      const items = await fetchAll(`/playlists/${pl.id}/items`, {limit:50, additional_types:'track'},
+        p => (p.items || []).map(x => ({added:x?.added_at || '', t:slimTrack(x?.item || x?.track)})).filter(x => x.t?.uri), 200);
+      LIB.plItems[pl.id] = {snap:pl.snapshot_id, at:Date.now(), items};
+      DB.set('plItems', LIB.plItems); notifyLib('plItems');
+    }catch{}
+  }
+  const ids = new Set(pls.map(p => p.id));
+  for(const id of Object.keys(LIB.plItems)) if(!ids.has(id) && C.playlists.view().length) delete LIB.plItems[id];
+  DB.set('plItems', LIB.plItems);
+  plSyncing = false;
+}
+async function fillAlbumTracks(){
+  let changed = false;
+  for(const e of C.albums.view()){
+    const a = e.d; if(!a.tracksNext) continue;
+    try{
+      let p = await get(a.tracksNext);
+      for(let n = 0; p; n++){ a.tracks.push(...(p.items || []).filter(t => t?.uri).map(slimTrack)); if(!p.next || n > 20) break; p = await get(p.next) }
+      a.tracksNext = null; changed = true;
+    }catch{}
+  }
+  if(changed){ DB.set('albums', LIB.albums); notifyLib('albums') }
+}
+async function fetchAll(path, q, pick, maxPages = 50){
+  const out = []; let p = await get(path, q);
+  for(let n = 0; ; n++){ out.push(...pick(p)); if(!p?.next || n >= maxPages) break; p = await get(p.next) }
+  return out;
+}
+
+/* Offene Listen aktualisieren sich, sobald neue Daten da sind */
+const notifyTimers = {};
+function notifyLib(key){
+  clearTimeout(notifyTimers[key]);
+  notifyTimers[key] = setTimeout(() => {
+    stack.forEach(s => { if(s.live?.includes(key)) refreshLive(s) });
+    if(key === 'albums') refreshArtPool();
+  }, 400);
+}
+const isSyncing = keys => keys.some(k => k === 'plItems' ? plSyncing : (C[k] && !C[k].done)) || (syncing && keys.some(k => !LIB[k]));
+async function refreshLive(s){
+  if(!s.compute || s.loading) return;
+  replaceItems(s, await s.compute());
+}
+function replaceItems(s, items){
+  const keyNow = s.items[s.sel]?.key;
+  s.items = items;
+  const i = keyNow ? items.findIndex(x => x.key === keyNow) : -1;
+  s.sel = i >= 0 ? i : Math.min(s.sel, Math.max(0, items.length - 1));
+  s.syncing = s.live ? isSyncing(s.live) : false;
+  if(s.kind === 'cf'){
+    if(!s.stage) return;
+    if(!s.open){ s.covers.forEach(el => el.remove()); s.covers.clear(); renderCF(s) }
+  } else if(s.listEl){ renderRows(s, true); scrollSel(s) }
+}
+/* Menü, das aus der gespeicherten Bibliothek kommt und sich live aktualisiert */
+function liveMenu(title, keys, compute, style = 'thumbs'){
+  return Menu(title, {style, loader:async (c, self) => {
+    await libLoad();
+    if(self){ self.live = keys; self.compute = compute; self.syncing = isSyncing(keys) }
+    if(!refreshTok) return [[], null];
+    if(!lastSync && !syncing) syncLibrary(true);
+    return [await compute(), null];
+  }});
+}
+/* Einzelne Seiten (Album, Artist, Show): gespeicherten Stand sofort zeigen, im Hintergrund auffrischen */
+function swrMenu(title, key, fetchList, map){
+  return Menu(title, {style:'thumbs', loader:async (c, self) => {
+    const cached = await DB.get(key);
+    const refresh = (async () => {
+      const fresh = await fetchList();
+      if(JSON.stringify(fresh) !== JSON.stringify(cached)){ DB.set(key, fresh); if(cached && self) replaceItems(self, fresh.map(map)) }
+      return fresh;
+    })();
+    if(cached){ refresh.catch(() => {}); return [cached.map(map), null] }
+    return [(await refresh).map(map), null];
+  }});
+}
+
+/* ---------- Bilder rechts im Menü (schwenkend wie beim 6G) ---------- */
+let artPool = [];
+function refreshArtPool(){
+  const pool = C.albums.view().slice(0, 40).map(e => img(e.d.images, true)).filter(Boolean).sort(() => Math.random() - .5);
+  const had = artPool.length; artPool = pool;
+  if(!had && pool.length) stack.forEach(s => s.artEl && startArt(s));
 }
 function startArt(s){
   clearInterval(s.artTimer);
@@ -536,41 +751,40 @@ async function recent(){
   recentCache = (r?.items || []).filter(x => x?.track); recentAt = Date.now();
   return recentCache;
 }
-async function loadAll(cfg){
-  const out = []; let p = cfg.pick(await get(cfg.path, cfg.q)), n = 0;
-  for(;;){ out.push(...p.items); if(!p.next || ++n > 200) break; p = cfg.pick(await get(p.next)) }
-  return out;
-}
-function sortedLoader(cat, cfg, raw = false){
+async function sortList(cat, arr, {name, key, recentKeys, localRank}){
   const mode = sortOf(cat);
-  const out = list => raw ? list : list.map(cfg.map);
-  if(mode === 'added') return async c => {
-    const p = cfg.pick(c ? await get(c) : await get(cfg.path, cfg.q));
-    return [out(p.items), p.next];
-  };
-  return async () => {
-    const all = await loadAll(cfg);
-    let list;
-    if(mode === 'az'){
-      list = [...all].sort((a, b) => cfg.name(a).localeCompare(cfg.name(b), 'de', {sensitivity:'base', numeric:true}));
-    } else {
-      const rank = new Map();
-      if(cfg.localRank){ Object.entries(cfg.localRank()).sort((a, b) => b[1] - a[1]).forEach(([k], i) => rank.set(k, i)) }
-      else{
-        try{ (await recent()).forEach((e, i) => cfg.recentKeys(e).forEach(k => { if(k && !rank.has(k)) rank.set(k, i) })) }
-        catch(e){ toast(scopeHint(e)) }
-      }
-      const R = x => rank.has(cfg.key(x)) ? rank.get(cfg.key(x)) : Infinity;
-      list = all.map((x, i) => [x, i]).sort((a, b) => (R(a[0]) - R(b[0])) || (a[1] - b[1])).map(a => a[0]);
-    }
-    return [out(list), null];
-  };
+  if(mode === 'added') return arr;
+  if(mode === 'az') return [...arr].sort((a, b) => name(a).localeCompare(name(b), 'de', {sensitivity:'base', numeric:true}));
+  const rank = new Map();
+  if(localRank) Object.entries(localRank()).sort((a, b) => b[1] - a[1]).forEach(([k], i) => rank.set(k, i));
+  else{
+    try{ (await recent()).forEach((e, i) => recentKeys(e).forEach(k => { if(k && !rank.has(k)) rank.set(k, i) })) }
+    catch(e){ if(!recentCache) toast(scopeHint(e)) }
+  }
+  const R = x => rank.has(key(x)) ? rank.get(key(x)) : Infinity;
+  return arr.map((x, i) => [x, i]).sort((a, b) => (R(a[0]) - R(b[0])) || (a[1] - b[1])).map(a => a[0]);
 }
 
 /* ---------- Menüs ---------- */
 const collection = () => user ? `spotify:user:${user.id}:collection` : null;
-const trackItem = (t, ctx, art, big) => ({title:t.name, sub:artistLine(t), img:trackArt(t) || art, big:trackArt(t, true) || big || art, chev:false, run:() => playCtx(ctx, t.uri)});
-const albumItem = a => ({title:a.name, sub:(a.artists || []).map(x => x.name).join(', '), img:img(a.images), big:img(a.images, true), push:() => albumMenu(a)});
+const trackItem = (t, ctx, art, big) => ({key:t.uri, title:t.name, sub:artistLine(t), img:trackArt(t) || art, big:trackArt(t, true) || big || art, chev:false, run:() => playCtx(ctx, t.uri)});
+const albumItem = a => ({key:a.uri || a.id, title:a.name, sub:(a.artists || []).map(x => x.name).join(', '), img:img(a.images), big:img(a.images, true), push:() => albumMenu(a)});
+const playlistItem = pl => ({key:pl.uri, title:pl.name, sub:pl.owner?.display_name, img:img(pl.images), big:img(pl.images, true), push:() => playlistMenu(pl)});
+const artistItem = ar => ({key:ar.uri, title:ar.name, img:img(ar.images), big:img(ar.images, true), push:() => swrMenu(ar.name, 'artist:' + ar.id,
+  () => fetchAll(`/artists/${ar.id}/albums`, {include_groups:'album,single', limit:10}, p => (p.items || []).filter(Boolean).map(a => slimAlbum(a)), 30),
+  albumItem)});
+const showItem = sh => ({key:sh.uri, title:sh.name, sub:sh.total_episodes ? sh.total_episodes + ' Episodes' : '', img:img(sh.images), big:img(sh.images, true), push:() => {
+  const art = img(sh.images);
+  return swrMenu(sh.name, 'eps:' + sh.id,
+    () => fetchAll(`/shows/${sh.id}/episodes`, {limit:20}, p => (p.items || []).filter(e => e?.uri).map(slimEp), 4),
+    e => episodeItem(e, sh.uri, art));
+}});
+function episodeItem(e, showUri, art){
+  const date = e.release_date ? new Date(e.release_date + 'T12:00:00').toLocaleDateString('de-CH', {day:'numeric', month:'short', year:'numeric'}) : '';
+  const mins = e.duration_ms ? Math.round(e.duration_ms / 60000) + ' Min.' : '';
+  const done = e.resume_point?.fully_played ? ' · ✓' : '';
+  return {key:e.uri, title:e.name, sub:[date, mins].filter(Boolean).join(' · ') + done, img:img(e.images) || art, big:img(e.images, true) || art, chev:false, run:() => playCtx(showUri, e.uri)};
+}
 
 function mainItems(){
   if(!refreshTok) return [
@@ -591,8 +805,8 @@ function mainItems(){
 /* Zufälliger Startsong aus den Lieblingssongs, danach mischt Spotify weiter */
 async function shuffleSongs(){
   if(!collection()){ toast('Konto wird noch geladen – gleich nochmals'); return }
-  let total = 0;
-  try{ total = (await get('/me/tracks', {limit:1}))?.total || 0 }catch{}
+  let total = LIB.liked?.total || 0;
+  if(!total) try{ total = (await get('/me/tracks', {limit:1}))?.total || 0 }catch{}
   if(!await run(() => api('PUT', '/me/player/shuffle', {query:{state:'true'}}))) return;
   const body = {context_uri:collection()};
   if(total) body.offset = {position:Math.floor(Math.random() * total)};
@@ -600,56 +814,41 @@ async function shuffleSongs(){
   if(ok){ api('PUT', '/me/player/shuffle', {query:{state:'true'}}).catch(() => {}); refreshSoon(); showNP() }
 }
 function mainMenu(){ return Menu('iPod', {style:'split', items:mainItems(), isMain:true}) }
-function musicMenu(){
-  return Menu('Music', {style:'split', items:[
-    {title:'Cover Flow', push:coverFlow},
-    {title:'Playlists', push:playlistsMenu},
-    {title:'Artists', push:artistsMenu},
-    {title:'Albums', push:albumsMenu},
-    {title:'Songs', push:songsMenu},
-    {title:'Podcasts', push:podcastsMenu}]});
-}
-const playlistItem = pl => ({title:pl.name, sub:pl.owner?.display_name, img:img(pl.images), big:img(pl.images, true), push:() => Menu(pl.name, {style:'thumbs', loader:async c2 => {
-  const q = await page(`/playlists/${pl.id}/items`, c2, {limit:50, additional_types:'track'});
-  return [q.items.map(x => x?.item || x?.track).filter(t => t?.uri).map(t => trackItem(t, pl.uri)), q.next] }})});
-const artistItem = ar => ({title:ar.name, img:img(ar.images), big:img(ar.images, true), push:() => Menu(ar.name, {style:'thumbs', loader:async c2 => {
-  const p = await page(`/artists/${ar.id}/albums`, c2, {include_groups:'album,single', limit:10});
-  return [p.items.filter(Boolean).map(albumItem), p.next] }})});
 
+const albumsCompute = async () => (await sortList('albums', C.albums.view(), {
+  name:e => e.d.name, key:e => e.d.uri,
+  recentKeys:e => [e.track.album?.uri, e.context?.type === 'album' ? e.context.uri : null]})).map(e => albumItem(e.d));
 function playlistsMenu(){
-  return Menu('Playlists', {style:'thumbs', loader:sortedLoader('playlists', {
-    path:'/me/playlists', q:{limit:50},
+  return liveMenu('Playlists', ['playlists'], async () => (await sortList('playlists',
     // Nur eigene Playlists: bei fremden gibt Spotify seit 2026 keine Songs mehr heraus
-    pick:p => ({items:(p.items || []).filter(x => x?.uri && (!user || x.owner?.id === user.id)), next:p.next}),
-    name:x => x.name, key:x => x.uri,
-    recentKeys:e => [e.context?.type === 'playlist' ? e.context.uri : null],
-    map:playlistItem})});
+    C.playlists.view().filter(e => own(e.d)),
+    {name:e => e.d.name, key:e => e.d.uri, recentKeys:e => [e.context?.type === 'playlist' ? e.context.uri : null]})).map(e => playlistItem(e.d)));
+}
+function playlistMenu(pl){
+  return Menu(pl.name, {style:'thumbs', loader:async (c, self) => {
+    const fromLib = () => (LIB.plItems?.[pl.id]?.items || []).map(x => trackItem(x.t, pl.uri));
+    if(self){ self.live = ['plItems']; self.compute = async () => fromLib() }
+    if(LIB.plItems?.[pl.id]) return [fromLib(), null];
+    const items = await fetchAll(`/playlists/${pl.id}/items`, {limit:50, additional_types:'track'},
+      p => (p.items || []).map(x => ({added:x?.added_at || '', t:slimTrack(x?.item || x?.track)})).filter(x => x.t?.uri), 200);
+    (LIB.plItems ||= {})[pl.id] = {snap:pl.snapshot_id, at:Date.now(), items}; DB.set('plItems', LIB.plItems);
+    return [fromLib(), null];
+  }});
 }
 function artistsMenu(){
-  return Menu('Artists', {style:'thumbs', loader:sortedLoader('artists', {
-    path:'/me/following', q:{type:'artist', limit:50},
-    pick:r => ({items:(r.artists?.items || []).filter(x => x?.uri), next:r.artists?.next}),
-    name:x => x.name, key:x => x.uri,
-    recentKeys:e => (e.track.artists || []).map(a => a.uri),
-    map:artistItem})});
+  return liveMenu('Artists', ['artists'], async () => (await sortList('artists', C.artists.view(),
+    {name:e => e.d.name, key:e => e.d.uri, recentKeys:e => (e.track.artists || []).map(a => a.uri)})).map(e => artistItem(e.d)));
 }
-const albumsCfg = {
-  path:'/me/albums', q:{limit:50},
-  pick:p => ({items:(p.items || []).filter(x => x?.album), next:p.next}),
-  name:x => x.album.name, key:x => x.album.uri,
-  recentKeys:e => [e.track.album?.uri, e.context?.type === 'album' ? e.context.uri : null],
-  map:x => albumItem(x.album)};
-function albumsMenu(){ return Menu('Albums', {style:'thumbs', loader:sortedLoader('albums', albumsCfg)}) }
+function albumsMenu(){ return liveMenu('Albums', ['albums'], albumsCompute) }
 function albumMenu(a){
-  const art = img(a.images);
-  return Menu(a.name, {style:'thumbs', loader:async c => {
-    const p = await page(`/albums/${a.id}/tracks`, c, {limit:50});
-    return [p.items.filter(t => t?.uri).map(t => trackItem(t, a.uri, art)), p.next] }});
+  const art = img(a.images), big = img(a.images, true);
+  const map = t => trackItem({...t, album:t.album || {name:a.name, uri:a.uri, images:a.images}}, a.uri, art, big);
+  if(Array.isArray(a.tracks) && a.tracks.length && !a.tracksNext) return Menu(a.name, {style:'thumbs', items:a.tracks.map(map)});
+  return swrMenu(a.name, 'album:' + a.id,
+    () => fetchAll(`/albums/${a.id}/tracks`, {limit:50}, p => (p.items || []).filter(t => t?.uri).map(slimTrack), 20), map);
 }
 /* Songs = Lieblingssongs + Songs aus deinen Playlists + Songs aus deinen gespeicherten Alben (jeder Song nur einmal) */
-let allSongsCache = null;
-async function loadAllSongs(progress){
-  if(allSongsCache && Date.now() - allSongsCache.at < 30 * 60 * 1000) return allSongsCache.list;
+function allSongs(){
   const map = new Map();
   const add = (t, ctx, added) => {
     if(!t?.uri || t.is_local || t.type === 'episode') return;
@@ -657,89 +856,37 @@ async function loadAllSongs(progress){
     if(!e) map.set(t.uri, {t, ctx, added:added || ''});
     else if(added && added > e.added) e.added = added;
   };
-  const pages = async (url, q, each) => {
-    let p = await get(url, q);
-    for(let n = 0; ; n++){ each(p); progress(map.size); if(!p?.next || n > 300) break; p = await get(p.next) }
-  };
-  // 1. Lieblingssongs
-  await pages('/me/tracks', {limit:50}, p => (p.items || []).forEach(x => add(x?.track, collection(), x?.added_at)));
-  // 2. Gespeicherte Alben (die Songs stecken schon in der Antwort)
-  const albums = [];
-  await pages('/me/albums', {limit:50}, p => (p.items || []).forEach(x => x?.album && albums.push(x)));
-  for(const {album:a, added_at} of albums){
-    const withAlbum = t => ({...t, album:{name:a.name, images:a.images, uri:a.uri}});
-    let tp = a.tracks;
-    if(!tp) tp = await get(`/albums/${a.id}/tracks`, {limit:50});
-    for(let n = 0; tp; n++){
-      (tp.items || []).forEach(t => add(withAlbum(t), a.uri, added_at));
-      progress(map.size);
-      if(!tp.next || n > 20) break;
-      tp = await get(tp.next);
-    }
-  }
-  // 3. Eigene Playlists
-  const pls = [];
-  await pages('/me/playlists', {limit:50}, p => (p.items || []).forEach(x => x?.id && (!user || x.owner?.id === user.id) && pls.push(x)));
-  for(const pl of pls){
-    try{
-      await pages(`/playlists/${pl.id}/items`, {limit:50, additional_types:'track'},
-        p => (p.items || []).forEach(x => add(x?.item || x?.track, pl.uri, x?.added_at)));
-    }catch{}
-  }
-  const list = [...map.values()];
-  allSongsCache = {at:Date.now(), list};
-  return list;
+  C.liked.view().forEach(e => add(e.d, collection(), e.added));
+  C.albums.view().forEach(e => (e.d.tracks || []).forEach(t => add({...t, album:{name:e.d.name, uri:e.d.uri, images:e.d.images}}, e.d.uri, e.added)));
+  const pls = C.playlists.view().map(e => e.d);
+  Object.entries(LIB.plItems || {}).forEach(([id, v]) => { const pl = pls.find(p => p.id === id); if(pl) v.items.forEach(x => add(x.t, pl.uri, x.added)) });
+  return [...map.values()];
 }
 function songsMenu(){
-  return Menu('Songs', {style:'thumbs', loader:async (c, self) => {
-    if(c) return [[], null];
-    const show = n => {
-      if(!self) return;
-      self.loadingText = `Loading… ${n} songs`;
-      if(self.kind === 'cf') renderCF(self); else renderRows(self);
-    };
-    const list = await loadAllSongs(show);
-    if(self) self.loadingText = null;
-    const mode = sortOf('songs');
+  return liveMenu('Songs', ['liked', 'albums', 'plItems'], async () => {
+    const list = allSongs(), mode = sortOf('songs');
     let out;
-    if(mode === 'az'){
-      out = [...list].sort((a, b) => a.t.name.localeCompare(b.t.name, 'de', {sensitivity:'base', numeric:true}));
-    } else {
-      out = [...list].sort((a, b) => (b.added > a.added) - (b.added < a.added));
+    if(mode === 'az') out = list.sort((a, b) => a.t.name.localeCompare(b.t.name, 'de', {sensitivity:'base', numeric:true}));
+    else {
+      out = list.sort((a, b) => (b.added > a.added) - (b.added < a.added));
       if(mode === 'played'){
         const first = [], seen = new Set();
         try{
           for(const e of await recent()){
             if(seen.has(e.track.uri)) continue;
             seen.add(e.track.uri);
-            const ctx = ['album', 'playlist'].includes(e.context?.type) ? e.context.uri : null;
-            first.push({t:e.track, ctx});
+            first.push({t:e.track, ctx:['album', 'playlist'].includes(e.context?.type) ? e.context.uri : null});
           }
-        }catch(e){ toast(scopeHint(e)) }
+        }catch(e){ if(!recentCache) toast(scopeHint(e)) }
         out = first.concat(out.filter(x => !seen.has(x.t.uri)));
       }
     }
-    return [out.map(x => trackItem(x.t, x.ctx)), null];
-  }});
+    return out.map(x => trackItem(x.t, x.ctx));
+  });
 }
 function podcastsMenu(){
-  return Menu('Podcasts', {style:'thumbs', loader:sortedLoader('podcasts', {
-    path:'/me/shows', q:{limit:20},
-    pick:p => ({items:(p.items || []).map(x => x?.show).filter(s => s?.id), next:p.next}),
-    name:x => x.name, key:x => x.uri, recentKeys:() => [], localRank:showPlays,
-    map:x => showItem(x)})});
-}
-const showItem = sh => ({title:sh.name, sub:sh.total_episodes ? sh.total_episodes + ' Episodes' : '', img:img(sh.images), big:img(sh.images, true), push:() => {
-  const art = img(sh.images);
-  return Menu(sh.name, {style:'thumbs', loader:async c => {
-    const p = await page(`/shows/${sh.id}/episodes`, c, {limit:20});
-    return [(p.items || []).filter(e => e?.uri).map(e => episodeItem(e, sh.uri, art)), p.next] }});
-}});
-function episodeItem(e, showUri, art){
-  const date = e.release_date ? new Date(e.release_date + 'T12:00:00').toLocaleDateString('de-CH', {day:'numeric', month:'short', year:'numeric'}) : '';
-  const mins = e.duration_ms ? Math.round(e.duration_ms / 60000) + ' Min.' : '';
-  const done = e.resume_point?.fully_played ? ' · ✓' : '';
-  return {title:e.name, sub:[date, mins].filter(Boolean).join(' · ') + done, img:img(e.images) || art, big:img(e.images, true) || art, chev:false, run:() => playCtx(showUri, e.uri)};
+  return liveMenu('Podcasts', ['shows'], async () => (await sortList('podcasts', C.shows.view(),
+    {name:e => e.d.name, key:e => e.d.uri, localRank:showPlays})).map(e => showItem(e.d)));
 }
 function settingsMenu(){
   const s = Menu('Settings');
@@ -752,14 +899,8 @@ function settingsMenu(){
     items.push({title:'Theme', value:THEME_LABEL[theme], chev:false, run:() => {
       const all = Object.keys(THEME_LABEL); theme = all[(all.indexOf(theme) + 1) % all.length];
       LS.set('kr_theme', theme); applyTheme(); build() }});
-    for(const [cat, label] of [['playlists','Playlists'], ['artists','Artists'], ['albums','Albums'], ['songs','Songs'], ['podcasts','Podcasts']]){
-      items.push({title:'View ' + label, value:VIEWS[viewOf(cat)], chev:false, run:() => {
-        LS.set('kr_view_' + cat, viewOf(cat) === 'cf' ? 'list' : 'cf'); build() }});
-    }
-    for(const [cat, label] of [['playlists','Playlists'], ['artists','Artists'], ['albums','Albums'], ['songs','Songs'], ['podcasts','Podcasts']]){
-      items.push({title:'Sort ' + label, value:SORT_LABEL[sortOf(cat)], chev:false, run:() => {
-        LS.set('kr_sort_' + cat, SORTS[(SORTS.indexOf(sortOf(cat)) + 1) % SORTS.length]); build() }});
-    }
+    items.push({title:'View', push:viewSettings});
+    items.push({title:'Sort', push:sortSettings});
     items.push({title:'Touch', value:touchOn ? 'On' : 'Off', chev:false, run:() => {
       touchOn = !touchOn; LS.set('kr_touch', touchOn ? '1' : '0'); applyTouch(); build();
       toast(touchOn ? 'Bildschirm reagiert wieder auf Antippen' : 'Bedienung nur noch übers Rad') }});
@@ -774,6 +915,19 @@ function settingsMenu(){
   build();
   return s;
 }
+const CATS = [['playlists','Playlists'], ['artists','Artists'], ['albums','Albums'], ['songs','Songs'], ['podcasts','Podcasts']];
+/* Unter-Einstellungen: Ansicht (Liste / Cover Flow) und Sortierung je Bereich */
+function optionMenu(title, valueOf, next){
+  const s = Menu(title);
+  const build = () => {
+    s.items = CATS.map(([cat, label]) => ({title:label, value:valueOf(cat), chev:false, run:() => { next(cat); build() }}));
+    renderRows(s, true); scrollSel(s);
+  };
+  build();
+  return s;
+}
+const viewSettings = () => optionMenu('View', cat => VIEWS[viewOf(cat)], cat => LS.set('kr_view_' + cat, viewOf(cat) === 'cf' ? 'list' : 'cf'));
+const sortSettings = () => optionMenu('Sort', cat => SORT_LABEL[sortOf(cat)], cat => LS.set('kr_sort_' + cat, SORTS[(SORTS.indexOf(sortOf(cat)) + 1) % SORTS.length]));
 function devicesMenu(){
   return Menu('Devices', {loader:async () => {
     const {devices = []} = (await get('/me/player/devices')) || {};
@@ -795,7 +949,7 @@ function cfScreen(title, loader){
     open:false, rows:[], tsel:0};
 }
 const asView = (cat, menu) => viewOf(cat) === 'cf' ? cfScreen(menu.title, menu.loader) : menu;
-function coverFlow(){ return cfScreen('Cover Flow', sortedLoader('albums', albumsCfg)) }
+function coverFlow(){ return cfScreen('Cover Flow', liveMenu('Cover Flow', ['albums'], albumsCompute).loader) }
 function buildCF(s, pane){
   pane.innerHTML = '<div class="cf"><div class="stage"></div><div class="cfinfo"><div class="t"></div><div class="u"></div></div></div>';
   s.cfEl = pane.firstChild; s.stage = pane.querySelector('.stage'); s.covers = new Map();
@@ -1002,19 +1156,19 @@ function menuBtn(){
   pop();
 }
 
-const W = $('#wheel'), C = $('#center'), STEP = Math.PI / 10;
+const W = $('#wheel'), CB = $('#center'), STEP = Math.PI / 10;
 let last = null, acc = 0, moved = false, start = null, pid = null;
 const local = e => { const r = W.getBoundingClientRect(); return {x:e.clientX - r.left - r.width/2, y:e.clientY - r.top - r.height/2, R:r.width/2} };
 W.addEventListener('pointerdown', e => {
   unlockAudio(); e.preventDefault();
   pid = e.pointerId; W.setPointerCapture(pid);
   start = local(e); moved = false; acc = 0; last = null;
-  if(Math.hypot(start.x, start.y) < start.R * .367) C.classList.add('down');
+  if(Math.hypot(start.x, start.y) < start.R * .367) CB.classList.add('down');
 });
 W.addEventListener('pointermove', e => {
   if(e.pointerId !== pid) return;
   const p = local(e);
-  if(Math.hypot(p.x - start.x, p.y - start.y) > 8){ moved = true; C.classList.remove('down') }
+  if(Math.hypot(p.x - start.x, p.y - start.y) > 8){ moved = true; CB.classList.remove('down') }
   if(Math.hypot(p.x, p.y) < p.R * .25){ last = null; return }
   const a = Math.atan2(p.y, p.x);
   if(last !== null){
@@ -1028,7 +1182,7 @@ W.addEventListener('pointermove', e => {
 });
 const endWheel = e => {
   if(e.pointerId !== pid) return;
-  pid = null; C.classList.remove('down');
+  pid = null; CB.classList.remove('down');
   if(moved || e.type === 'pointercancel') return;
   if(Math.hypot(start.x, start.y) < start.R * .367) return centerBtn();
   const deg = Math.atan2(start.y, start.x) * 180 / Math.PI;
@@ -1124,14 +1278,21 @@ function toast(msg){
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
 }
 document.addEventListener('visibilitychange', () => {
-  if(document.visibilityState === 'visible'){ if(refreshTok) startPolling() } else stopPolling();
+  if(document.visibilityState === 'visible'){ if(refreshTok){ startPolling(); syncLibrary() } } else stopPolling();
 });
 document.addEventListener('gesturestart', e => e.preventDefault());
 
 async function afterLogin(){
   try{ user = await get('/me') }catch(e){ toast(describe(e)) }
+  await libLoad();
+  if(user){
+    const owner = await DB.get('owner');
+    if(owner && owner !== user.id){ await DB.clear(); libKeys.forEach(k => delete LIB[k]) }
+    DB.set('owner', user.id);
+  }
+  refreshArtPool();
   stack.length = 0; stack.push(mainMenu()); show(0);
-  if(refreshTok){ startPolling(); loadArtPool() }
+  if(refreshTok){ startPolling(); syncLibrary(true) }
 }
 
 async function init(){
