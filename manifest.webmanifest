@@ -1,6 +1,6 @@
 {
-  "name": "Klickrad",
-  "short_name": "Klickrad",
+  "name": "iPod",
+  "short_name": "iPod",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

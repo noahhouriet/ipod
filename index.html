@@ -6,11 +6,11 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Klickrad">
+<meta name="apple-mobile-web-app-title" content="iPod">
 <meta name="theme-color" content="#dedede">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="manifest" href="manifest.webmanifest">
-<title>Klickrad</title>
+<title>iPod</title>
 <style>
 :root{--sel1:#62a7ee;--sel2:#2a6ab5;--rh:46px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
@@ -117,7 +117,7 @@ svg{display:block}
 <body>
 <div id="device">
   <div id="frame"><div id="screen">
-    <div id="bar"><span id="title">Klickrad</span><span id="clock"></span><span id="icons"><span id="pp"></span>
+    <div id="bar"><span id="title">iPod</span><span id="clock"></span><span id="icons"><span id="pp"></span>
       <svg viewBox="0 0 26 12"><rect x=".75" y=".75" width="22" height="10.5" rx="2.5" fill="none" stroke="#000" stroke-width="1.5"/><rect x="2.6" y="2.6" width="16" height="6.8" rx="1" fill="#000"/><rect x="23.6" y="3.8" width="2" height="4.4" rx="1" fill="#000"/></svg></span></div>
     <div id="view"></div>
     <div id="toast"></div>
@@ -386,10 +386,10 @@ const trackItem = (t, ctx, art) => ({title:t.name, sub:artistLine(t), img:trackA
 const albumItem = a => ({title:a.name, sub:(a.artists || []).map(x => x.name).join(', '), img:img(a.images), push:() => albumMenu(a)});
 
 function mainMenu(){
-  if(!refreshTok) return Menu('Klickrad', {style:'split', items:[
+  if(!refreshTok) return Menu('iPod', {style:'split', items:[
     {title:'Connect Spotify', chev:false, run:login},
     {title:'Settings', push:settingsMenu}]});
-  return Menu('Klickrad', {style:'split', items:[
+  return Menu('iPod', {style:'split', items:[
     {title:'Playlists', push:playlistsMenu},
     {title:'Artists', push:artistsMenu},
     {title:'Albums', push:() => Menu('Albums', {style:'thumbs', loader:async c => {
@@ -415,7 +415,7 @@ function artistsMenu(){
   return Menu('Artists', {style:'thumbs', loader:async c => {
     const r = c ? await get(c) : await get('/me/following', {type:'artist', limit:50});
     return [r.artists.items.filter(Boolean).map(ar => ({title:ar.name, img:img(ar.images), push:() => Menu(ar.name, {style:'thumbs', loader:async c2 => {
-      const p = await page(`/artists/${ar.id}/albums`, c2, {include_groups:'album,single', limit:50});
+      const p = await page(`/artists/${ar.id}/albums`, c2, {include_groups:'album,single', limit:10});
       return [p.items.filter(Boolean).map(albumItem), p.next] }})})), r.artists.next] }});
 }
 function albumMenu(a){
@@ -524,7 +524,7 @@ function onPlayer(){
   updateNP();
 }
 
-/* ---------- Klickrad ---------- */
+/* ---------- iPod ---------- */
 let ac = null;
 function unlockAudio(){ if(!ac){ try{ ac = new (window.AudioContext || window.webkitAudioContext)() }catch{} } ac?.resume?.() }
 function haptic(){ try{ if(navigator.vibrate) navigator.vibrate(6); else $('#hl').click() }catch{} }
@@ -603,7 +603,7 @@ sheet.addEventListener('click', e => { if(e.target === sheet) closeSheet() });
 async function copy(text, btn){ try{ await navigator.clipboard.writeText(text); btn.textContent = 'Kopiert' }catch{ btn.textContent = 'Bitte manuell kopieren' } }
 
 function openSetup(){
-  openSheet(`<h2>Klickrad einrichten</h2>
+  openSheet(`<h2>iPod einrichten</h2>
   <ol>
     <li>Öffne <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> und tippe auf «Create app».</li>
     <li>Trag als Redirect URI genau diese Adresse ein:<code id="ru">${esc(REDIRECT)}</code><button id="cpRu">Kopieren</button></li>
@@ -631,8 +631,8 @@ function openSetup(){
 }
 function showFallback(href){
   openSheet(`<h2>Fast geschafft</h2>
-  <p>Spotify hat dich hier in Safari zurückgeschickt, nicht in die Klickrad-App auf dem Homescreen.</p>
-  <ol><li>Kopiere diesen Link.</li><li>Öffne Klickrad vom Homescreen → Settings → Setup → «Login hängt…» und füge ihn dort ein.</li></ol>
+  <p>Spotify hat dich hier in Safari zurückgeschickt, nicht in die iPod-App auf dem Homescreen.</p>
+  <ol><li>Kopiere diesen Link.</li><li>Öffne iPod vom Homescreen → Settings → Setup → «Login hängt…» und füge ihn dort ein.</li></ol>
   <textarea id="fb" readonly>${esc(href)}</textarea><button id="cpFb" class="pri">Link kopieren</button><button id="close">Schliessen</button>`);
   $('#cpFb').onclick = e => copy(href, e.currentTarget);
   $('#close').onclick = closeSheet;
