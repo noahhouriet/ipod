@@ -522,7 +522,8 @@ function startArt(s){
 /* ---------- Sortierung ---------- */
 const SORTS = ['played', 'added', 'az'];
 const SORT_LABEL = {played:'Recently Played', added:'Recently Added', az:'A–Z'};
-const sortOf = cat => { const v = LS.get('kr_sort_' + cat); return SORTS.includes(v) ? v : 'added' };
+const SORT_DEFAULT = {playlists:'played', artists:'az', albums:'played', songs:'az', podcasts:'played'};
+const sortOf = cat => { const v = LS.get('kr_sort_' + cat); return SORTS.includes(v) ? v : (SORT_DEFAULT[cat] || 'added') };
 const scopeHint = e => (e?.status === 401 || e?.status === 403)
   ? 'Für «Recently Played» einmal Sign Out und neu verbinden' : describe(e);
 let recentCache = null, recentAt = 0;
@@ -786,7 +787,8 @@ function devicesMenu(){
 /* ---------- Cover Flow (für Alben, Playlists, Artists, Songs, Podcasts) ---------- */
 const CF = {size:150, tilt:.7, spacing:.2, radius:6};
 const VIEWS = {list:'List', cf:'Cover Flow'};
-const viewOf = cat => LS.get('kr_view_' + cat) === 'cf' ? 'cf' : 'list';
+const VIEW_DEFAULT = {playlists:'cf', artists:'cf', albums:'cf', songs:'list', podcasts:'list'};
+const viewOf = cat => { const v = LS.get('kr_view_' + cat); return v === 'cf' || v === 'list' ? v : (VIEW_DEFAULT[cat] || 'list') };
 /* Gleiche Einträge wie die Liste, nur als Cover Flow */
 function cfScreen(title, loader){
   return {kind:'cf', title, items:[], sel:0, loader, cursor:null, started:false, done:false, loading:false, msg:null,
