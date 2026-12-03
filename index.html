@@ -516,6 +516,17 @@ const slimAlbum = (a, withTracks) => ({id:a.id, name:a.name, uri:a.uri, images:s
   ...(withTracks ? {tracks:(a.tracks?.items || []).filter(t => t?.uri).map(slimTrack), tracksNext:a.tracks?.next || null} : {})});
 const slimEp = e => ({name:e.name, uri:e.uri, release_date:e.release_date, duration_ms:e.duration_ms, images:slimImgs(e.images), resume_point:{fully_played:!!e.resume_point?.fully_played}});
 
+/* Wie weit zurück geladen wird (Songs, Alben, Artists); Playlists und Podcasts immer ganz */
+/* Einstellung «ab Jahr»: z. B. 2022 = alles, was seit dem 1. Januar 2022 hinzugefügt wurde; Max = alles */
+const thisYear = new Date().getFullYear();
+const LOADS = ['max', ...Array.from({length:thisYear - 2008 + 1}, (_, i) => String(thisYear - i))];
+const LOAD_LABEL = v => v === 'max' ? 'Max' : 'Since ' + v;
+const LOAD_DEFAULT = {songs:'2023', albums:'2023', artists:'2023'};
+const loadOf = cat => LOADS.includes(LS.get('kr_load_' + cat)) ? LS.get('kr_load_' + cat) : (LOAD_DEFAULT[cat] || 'max');
+const cutoffOf = cat => {
+  const v = cat && loadOf(cat); if(!v || v === 'max') return '';
+  return v + '-01-01T00:00:00Z';
+};
 const LIB = {};
 let libReady = null;
 const libKeys = ['liked', 'albums', 'playlists', 'artists', 'shows', 'plItems'];
@@ -526,10 +537,16 @@ function libLoad(){
 /* Eine Sammlung (Lieblingssongs, Alben, …): zeigt sofort den gespeicherten Stand und holt Neues von vorne */
 class Coll{
   constructor(key, o){ Object.assign(this, o); this.key = key; this.done = true; this.items = null }
-  view(){ return this.items || LIB[this.key]?.items || [] }
+  view(){
+    const all = this.items || LIB[this.key]?.items || [], cut = cutoffOf(this.cutoffCat);
+    return cut ? all.filter(e => !e.added || e.added >= cut) : all;
+  }
   async begin(){
     this.cache = LIB[this.key] || null; this.done = false; this.fresh = []; this.hit = false; this.restart = false; this.pages = 0;
-    this.mode = this.cache?.complete && this.incremental ? 'inc' : 'full';
+    this.cut = cutoffOf(this.cutoffCat);
+    // Wurde «weiter zurück» eingestellt als beim letzten Mal, muss ältere Musik nachgeladen werden
+    const needOlder = this.cache && (this.cache.cut || '') > this.cut;
+    this.mode = this.cache?.complete && this.incremental && !needOlder ? 'inc' : 'full';
     const p = this.pick(await get(this.path, this.q));
     this.total = p.total; this.next = p.next;
     const c = this.cache, first = p.items[0];
@@ -543,12 +560,14 @@ class Coll{
     for(const x of raw){
       const k = this.keyOf(x); if(!k) continue;
       if(this.mode === 'inc' && f && k === f.k && this.addedOf(x) === f.added){ this.hit = true; break }
-      this.fresh.push({k, added:this.addedOf?.(x) || '', d:this.slim(x)});
+      const added = this.addedOf?.(x) || '';
+      if(this.cut && added && added < this.cut){ this.next = null; this.reachedCut = true; break }   // ältere Einträge nicht laden
+      this.fresh.push({k, added, d:this.slim(x)});
     }
     const merged = () => { const seen = new Set(this.fresh.map(e => e.k)); return this.fresh.concat((this.cache?.items || []).filter(e => !seen.has(e.k))) };
     if(this.mode === 'inc' && this.hit){
       const all = merged();
-      if(all.length === this.total){ this.items = all; this.finish(); return }
+      if(all.length === this.total || this.cut){ this.items = all; this.finish(); return }
       // Etwas wurde entfernt: komplett neu abgleichen, bis dahin bleibt die alte Liste sichtbar
       this.items = all; this.mode = 'full'; this.fresh = []; this.restart = true;
     } else {
@@ -560,7 +579,7 @@ class Coll{
   async step(){
     if(this.done) return;
     if(this.restart){
-      this.restart = false; this.cache = null;
+      this.restart = false; this.cache = null; this.reachedCut = false;
       const p = this.pick(await get(this.path, this.q)); this.total = p.total; this.next = p.next; this.take(p.items); return;
     }
     if(!this.next){ this.finish(); return }
@@ -572,13 +591,13 @@ class Coll{
     if(this.mode === 'full' || !this.hit) this.items = this.fresh.slice();
     this.save(true); notifyLib(this.key);
   }
-  save(complete){ LIB[this.key] = {total:this.total, items:complete ? this.items : this.fresh.slice(), complete}; DB.set(this.key, LIB[this.key]) }
+  save(complete){ LIB[this.key] = {total:this.total, items:complete ? this.items : this.fresh.slice(), complete, cut:this.cut || ''}; DB.set(this.key, LIB[this.key]) }
 }
 const C = {
-  liked:new Coll('liked', {path:'/me/tracks', q:{limit:50}, incremental:true,
+  liked:new Coll('liked', {path:'/me/tracks', q:{limit:50}, incremental:true, cutoffCat:'songs',
     pick:p => ({items:(p.items || []).filter(x => x?.track?.uri && !x.track.is_local), next:p.next, total:p.total}),
     keyOf:x => x.track.uri, addedOf:x => x.added_at, slim:x => slimTrack(x.track)}),
-  albums:new Coll('albums', {path:'/me/albums', q:{limit:50}, incremental:true,
+  albums:new Coll('albums', {path:'/me/albums', q:{limit:50}, incremental:true, cutoffCat:'albums',
     pick:p => ({items:(p.items || []).filter(x => x?.album?.id), next:p.next, total:p.total}),
     keyOf:x => x.album.id, addedOf:x => x.added_at, slim:x => slimAlbum(x.album, true)}),
   playlists:new Coll('playlists', {path:'/me/playlists', q:{limit:50}, incremental:false,
@@ -835,8 +854,22 @@ function playlistMenu(pl){
     return [fromLib(), null];
   }});
 }
+/* Artists wie beim iPod: aus deinen Songs und Alben, dazu alle, denen du folgst */
+function allArtists(){
+  const cut = cutoffOf('artists'), m = new Map();
+  const add = (a, added, cover) => {
+    if(!a?.uri) return;
+    const e = m.get(a.uri);
+    if(!e) m.set(a.uri, {added:added || '', d:{id:a.id || a.uri.split(':').pop(), name:a.name, uri:a.uri, images:cover ? [{url:cover}] : []}});
+    else { if(added > e.added) e.added = added; if(!e.d.images.length && cover) e.d.images = [{url:cover}] }
+  };
+  C.artists.view().forEach(e => m.set(e.d.uri, {added:'9', followed:true, d:e.d}));
+  C.liked.view().forEach(e => (e.d.artists || []).forEach(a => add(a, e.added, img(e.d.album?.images, true))));
+  C.albums.view().forEach(e => (e.d.artists || []).forEach(a => add(a, e.added, img(e.d.images, true))));
+  return [...m.values()].filter(e => e.followed || !cut || e.added >= cut).sort((a, b) => (b.added > a.added) - (b.added < a.added));
+}
 function artistsMenu(){
-  return liveMenu('Artists', ['artists'], async () => (await sortList('artists', C.artists.view(),
+  return liveMenu('Artists', ['artists', 'liked', 'albums'], async () => (await sortList('artists', allArtists(),
     {name:e => e.d.name, key:e => e.d.uri, recentKeys:e => (e.track.artists || []).map(a => a.uri)})).map(e => artistItem(e.d)));
 }
 function albumsMenu(){ return liveMenu('Albums', ['albums'], albumsCompute) }
@@ -901,6 +934,7 @@ function settingsMenu(){
       LS.set('kr_theme', theme); applyTheme(); build() }});
     items.push({title:'View', push:viewSettings});
     items.push({title:'Sort', push:sortSettings});
+    items.push({title:'Load', push:loadSettings});
     items.push({title:'Touch', value:touchOn ? 'On' : 'Off', chev:false, run:() => {
       touchOn = !touchOn; LS.set('kr_touch', touchOn ? '1' : '0'); applyTouch(); build();
       toast(touchOn ? 'Bildschirm reagiert wieder auf Antippen' : 'Bedienung nur noch übers Rad') }});
@@ -928,6 +962,26 @@ function optionMenu(title, valueOf, next){
 }
 const viewSettings = () => optionMenu('View', cat => VIEWS[viewOf(cat)], cat => LS.set('kr_view_' + cat, viewOf(cat) === 'cf' ? 'list' : 'cf'));
 const sortSettings = () => optionMenu('Sort', cat => SORT_LABEL[sortOf(cat)], cat => LS.set('kr_sort_' + cat, SORTS[(SORTS.indexOf(sortOf(cat)) + 1) % SORTS.length]));
+function loadSettings(){
+  const s = Menu('Load');
+  const build = () => {
+    s.items = [['songs', 'Songs'], ['albums', 'Albums'], ['artists', 'Artists']].map(([cat, label]) => ({title:label, value:LOAD_LABEL(loadOf(cat)), push:() => yearPicker(cat, label, build)}))
+      .concat([{title:'Playlists', value:'All', chev:false}, {title:'Podcasts', value:'All', chev:false}]);
+    renderRows(s, true); scrollSel(s);
+  };
+  build();
+  return s;
+}
+/* Jahr mit dem Rad auswählen, Mitte bestätigt */
+function yearPicker(cat, label, done){
+  const m = Menu(label);
+  m.items = LOADS.map(v => ({title:v === 'max' ? 'Max (alles)' : 'Since ' + v, value:v === loadOf(cat) ? '✓' : '', chev:false, run:() => {
+    LS.set('kr_load_' + cat, v); done(); pop();
+    libKeys.forEach(notifyLib); setTimeout(() => syncLibrary(true), 400);
+  }}));
+  m.sel = Math.max(0, LOADS.indexOf(loadOf(cat)));
+  return m;
+}
 function devicesMenu(){
   return Menu('Devices', {loader:async () => {
     const {devices = []} = (await get('/me/player/devices')) || {};
