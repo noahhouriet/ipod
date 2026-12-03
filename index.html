@@ -286,7 +286,13 @@ async function api(method, path, {query, json} = {}){
   if(query) for(const [k,v] of Object.entries(query)) url.searchParams.set(k, v);
   const opt = {method, headers:{Authorization:'Bearer ' + t}};
   if(json){ opt.body = JSON.stringify(json); opt.headers['Content-Type'] = 'application/json' }
-  const r = await fetch(url, opt);
+  let r;
+  for(let tryNo = 0; ; tryNo++){
+    r = await fetch(url, opt);
+    if(r.status !== 429 || tryNo >= 3) break;
+    const wait = Math.min(15, +(r.headers.get('Retry-After') || 2)) * 1000;
+    await sleep(wait + tryNo * 500);
+  }
   const text = await r.text();
   let data = null; try{ data = text ? JSON.parse(text) : null }catch{}
   if(!r.ok) throw new ApiError(r.status, data?.error?.message || ('Fehler ' + r.status));
@@ -470,7 +476,7 @@ async function loadMore(s){
   try{
     const [items, next] = await s.loader(s.cursor, s);
     s.items.push(...items); s.cursor = next; s.done = !next;
-    if(!s.items.length && !s.syncing) s.msg = 'Nothing here';
+    if(!s.items.length && !s.syncing && !s.msg) s.msg = 'Nothing here';
   }catch(e){ s.msg = describe(e); s.done = true }
   s.loading = false;
   if(s.kind === 'menu') renderRows(s); else renderCF(s);
@@ -614,25 +620,31 @@ const C = {
 };
 const own = pl => !user || pl.owner?.id === user.id;
 
-let syncing = false, lastSync = 0, plSyncing = false;
+let syncing = false, lastSync = 0, plSyncing = false, syncError = null, retryTimer = null;
 async function syncLibrary(force = false){
   if(syncing || !refreshTok) return;
   if(!force && Date.now() - lastSync < 3 * 60 * 1000) return;
-  syncing = true;
+  syncing = true; syncError = null; clearTimeout(retryTimer);
+  // Sofort als «lädt» markieren, damit leere Listen «Loading…» statt «Nothing here» zeigen
+  Object.values(C).forEach(c => { c.done = false; c.error = null });
+  libKeys.forEach(notifyLib);
   try{
     await libLoad();
     try{ await recent() }catch{}                                   // 1. zuletzt gehört
     const colls = [C.liked, C.albums, C.playlists, C.artists, C.shows];
-    for(const c of colls){ try{ await c.begin() }catch{ c.done = true } }   // 2. neueste Einträge jeder Sammlung
+    for(const c of colls){ try{ await c.begin() }catch(e){ c.done = true; c.error = describe(e); syncError ||= c.error } }   // 2. neueste Einträge jeder Sammlung
     for(let more = true; more; ){                                   // 3. der Rest, abwechselnd Seite für Seite
       more = false;
-      for(const c of colls) if(!c.done){ try{ await c.step() }catch{ c.done = true } more = more || !c.done }
+      for(const c of colls) if(!c.done){ try{ await c.step() }catch(e){ c.done = true; c.error = describe(e); syncError ||= c.error } more = more || !c.done }
     }
     await syncPlaylistItems();                                     // 4. Songs der Playlists (zuletzt gehörte zuerst)
     await fillAlbumTracks();
   } finally {
     syncing = false; lastSync = Date.now();
+    Object.values(C).forEach(c => c.done = true);
     libKeys.forEach(notifyLib);
+    // Bei einem Fehler in 30 Sekunden nochmals versuchen
+    if(syncError) retryTimer = setTimeout(() => syncLibrary(true), 30000);
   }
 }
 async function syncPlaylistItems(){
@@ -689,12 +701,18 @@ async function refreshLive(s){
   if(!s.compute || s.loading) return;
   replaceItems(s, await s.compute());
 }
+function emptyText(s){
+  const cut = s.live?.includes('albums') && cutoffOf('albums') || s.live?.includes('liked') && cutoffOf('songs');
+  return cut ? `Nothing since ${cut.slice(0, 4)} – Settings › Load` : 'Nothing here';
+}
 function replaceItems(s, items){
   const keyNow = s.items[s.sel]?.key;
   s.items = items;
   const i = keyNow ? items.findIndex(x => x.key === keyNow) : -1;
   s.sel = i >= 0 ? i : Math.min(s.sel, Math.max(0, items.length - 1));
   s.syncing = s.live ? isSyncing(s.live) : false;
+  const err = s.live?.map(k => C[k]?.error).find(Boolean);
+  s.msg = items.length ? null : (s.syncing ? null : err ? 'Spotify: ' + err + ' – versuche es gleich nochmals' : emptyText(s));
   if(s.kind === 'cf'){
     if(!s.stage) return;
     if(!s.open){ s.covers.forEach(el => el.remove()); s.covers.clear(); renderCF(s) }
@@ -704,10 +722,13 @@ function replaceItems(s, items){
 function liveMenu(title, keys, compute, style = 'thumbs'){
   return Menu(title, {style, loader:async (c, self) => {
     await libLoad();
-    if(self){ self.live = keys; self.compute = compute; self.syncing = isSyncing(keys) }
+    if(self){ self.live = keys; self.compute = compute; self.syncing = isSyncing(keys) || (!lastSync && !!refreshTok) }
     if(!refreshTok) return [[], null];
-    if(!lastSync && !syncing) syncLibrary(true);
-    return [await compute(), null];
+    if(!syncing && (!lastSync || keys.every(k => !(k === 'plItems' ? Object.keys(LIB.plItems || {}).length : C[k]?.view().length)))){ syncLibrary(true); if(self) self.syncing = true }
+    else syncLibrary();   // sonst höchstens alle 3 Minuten im Hintergrund abgleichen
+    const items = await compute();
+    if(self && !items.length && !self.syncing) self.msg = (self.live.map(k => C[k]?.error).find(Boolean) ? 'Spotify: ' + self.live.map(k => C[k]?.error).find(Boolean) : emptyText(self));
+    return [items, null];
   }});
 }
 /* Einzelne Seiten (Album, Artist, Show): gespeicherten Stand sofort zeigen, im Hintergrund auffrischen */
@@ -935,6 +956,8 @@ function settingsMenu(){
     items.push({title:'View', push:viewSettings});
     items.push({title:'Sort', push:sortSettings});
     items.push({title:'Load', push:loadSettings});
+    if(refreshTok) items.push({title:'Sync Now', value:syncing ? 'Syncing…' : syncError ? 'Error' : lastSync ? 'OK' : '', chev:false, run:() => {
+      syncLibrary(true); toast(`Gespeichert: ${C.liked.view().length} Songs · ${C.albums.view().length} Alben · ${C.playlists.view().length} Playlists${syncError ? ' · Fehler: ' + syncError : ''}`); build() }});
     items.push({title:'Touch', value:touchOn ? 'On' : 'Off', chev:false, run:() => {
       touchOn = !touchOn; LS.set('kr_touch', touchOn ? '1' : '0'); applyTouch(); build();
       toast(touchOn ? 'Bildschirm reagiert wieder auf Antippen' : 'Bedienung nur noch übers Rad') }});
@@ -1022,7 +1045,7 @@ function renderCF(s){
   const n = s.items.length;
   const info = s.cfEl.querySelector('.cfinfo');
   if(!n){
-    s.stage.innerHTML = `<div class="status" style="height:150px">${esc(s.loading || !s.started ? (s.loadingText || 'Loading…') : (s.msg || 'Nothing here'))}</div>`;
+    s.stage.innerHTML = `<div class="status" style="height:150px">${esc(s.loading || !s.started || s.syncing ? (s.loadingText || 'Loading…') : (s.msg || 'Nothing here'))}</div>`;
     info.firstChild.textContent = ''; info.lastChild.textContent = '';
     return;
   }
