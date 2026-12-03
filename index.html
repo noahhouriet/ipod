@@ -25,12 +25,12 @@
 }
 :root[data-theme=u2]{--wheel:#E9342C}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--body1)}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--body5)}
 body{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:#000}
 svg{display:block}
 
 #surround{display:none}
-#dev{position:fixed;inset:0;
+#dev{position:fixed;top:0;left:0;right:0;bottom:calc(-1 * env(safe-area-inset-bottom));min-height:100lvh;
   background:linear-gradient(var(--body1) 0%,var(--body2) 45%,var(--body3) 60%,var(--body4) 80%,var(--body5) 100%);
   }
 #dev::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;mix-blend-mode:overlay;opacity:var(--grain);
