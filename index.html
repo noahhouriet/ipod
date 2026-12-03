@@ -78,6 +78,8 @@ svg{display:block}
 .vol .bar{flex:1}
 .vol svg{height:15px;width:auto;flex:none}
 
+#screen.notouch #view{pointer-events:none}
+#screen.notouch .list{overflow:hidden}
 #toast{position:absolute;left:10px;right:10px;bottom:10px;padding:8px 12px;border-radius:8px;background:rgba(0,0,0,.8);
   color:#fff;font-size:13px;font-weight:500;text-align:center;opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.show{opacity:1}
@@ -118,7 +120,7 @@ svg{display:block}
 <div id="device">
   <div id="frame"><div id="screen">
     <div id="bar"><span id="title">iPod</span><span id="clock"></span><span id="icons"><span id="pp"></span>
-      <svg viewBox="0 0 26 12"><rect x=".75" y=".75" width="22" height="10.5" rx="2.5" fill="none" stroke="#000" stroke-width="1.5"/><rect x="2.6" y="2.6" width="16" height="6.8" rx="1" fill="#000"/><rect x="23.6" y="3.8" width="2" height="4.4" rx="1" fill="#000"/></svg></span></div>
+      <svg id="batt" viewBox="0 0 26 12" style="display:none"><rect x=".75" y=".75" width="22" height="10.5" rx="2.5" fill="none" stroke="#000" stroke-width="1.5"/><rect id="battfill" x="2.6" y="2.6" width="16" height="6.8" rx="1" fill="#000"/><rect x="23.6" y="3.8" width="2" height="4.4" rx="1" fill="#000"/></svg></span></div>
     <div id="view"></div>
     <div id="toast"></div>
   </div></div>
@@ -159,6 +161,8 @@ let clientId = LS.get('kr_client') || '';
 let access = null, expiry = 0, refreshTok = LS.get('kr_refresh'), refreshing = null;
 let user = null;
 let clickOn = LS.get('kr_click') !== '0';
+let touchOn = LS.get('kr_touch') === '1';
+const applyTouch = () => document.getElementById('screen').classList.toggle('notouch', !touchOn);
 
 /* ---------- Login (PKCE) ---------- */
 const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -404,7 +408,8 @@ function mainMenu(){
 /* Sortierung: zuletzt gehört, zuletzt hinzugefügt, A–Z */
 const SORTS = ['played', 'added', 'az'];
 const SORT_LABEL = {played:'Recently Played', added:'Recently Added', az:'A–Z'};
-const sortOf = cat => { const v = LS.get('kr_sort_' + cat); return SORTS.includes(v) ? v : 'added' };
+const sortsFor = cat => cat === 'podcasts' ? ['added', 'az'] : SORTS;
+const sortOf = cat => { const v = LS.get('kr_sort_' + cat); return sortsFor(cat).includes(v) ? v : 'added' };
 const scopeHint = e => (e?.status === 401 || e?.status === 403)
   ? 'Für «Recently Played» einmal Sign Out und neu verbinden' : describe(e);
 let recentCache = null, recentAt = 0;
@@ -472,9 +477,11 @@ function albumsMenu(){
     map:x => albumItem(x.album)})});
 }
 function podcastsMenu(){
-  return Menu('Podcasts', {style:'thumbs', loader:async c => {
-    const p = await page('/me/shows', c, {limit:20});
-    return [(p.items || []).map(x => x?.show).filter(s => s?.id).map(showItem), p.next] }});
+  return Menu('Podcasts', {style:'thumbs', loader:sortedLoader('podcasts', {
+    path:'/me/shows', q:{limit:20},
+    pick:p => ({items:(p.items || []).map(x => x?.show).filter(s => s?.id), next:p.next}),
+    name:x => x.name, key:x => x.uri, recentKeys:() => [],
+    map:x => showItem(x)})});
 }
 const showItem = sh => ({title:sh.name, sub:sh.total_episodes ? sh.total_episodes + ' Episodes' : '', img:img(sh.images), push:() => {
   const art = img(sh.images);
@@ -528,10 +535,14 @@ function settingsMenu(){
       items.push({title:'Account', sub:user?.display_name || user?.id || 'Spotify', chev:false});
       items.push({title:'Devices', push:devicesMenu});
     }
-    for(const [cat, label] of [['playlists','Playlists'], ['artists','Artists'], ['albums','Albums'], ['songs','Songs']]){
+    for(const [cat, label] of [['playlists','Playlists'], ['artists','Artists'], ['albums','Albums'], ['songs','Songs'], ['podcasts','Podcasts']]){
       items.push({title:'Sort ' + label, sub:SORT_LABEL[sortOf(cat)], chev:false, run:() => {
-        LS.set('kr_sort_' + cat, SORTS[(SORTS.indexOf(sortOf(cat)) + 1) % SORTS.length]); build() }});
+        const opts = sortsFor(cat);
+        LS.set('kr_sort_' + cat, opts[(opts.indexOf(sortOf(cat)) + 1) % opts.length]); build() }});
     }
+    items.push({title:'Touch', sub:touchOn ? 'On' : 'Off', chev:false, run:() => {
+      touchOn = !touchOn; LS.set('kr_touch', touchOn ? '1' : '0'); applyTouch(); build();
+      toast(touchOn ? 'Bildschirm reagiert wieder auf Antippen' : 'Bedienung nur noch übers Rad') }});
     items.push({title:'Clicker', sub:clickOn ? 'On' : 'Off', chev:false, run:() => {
       clickOn = !clickOn; LS.set('kr_click', clickOn ? '1' : '0'); build() }});
     items.push({title:'Setup', sub:'Client ID & Login-Hilfe', run:openSetup});
@@ -613,7 +624,7 @@ function updateArt(s){
   s.artEl.innerHTML = u ? `<img src="${esc(u)}" alt="">` : NOTE;
 }
 function onPlayer(){
-  $('#pp').innerHTML = isPlaying() ? PLAY_S : PAUSE_S;
+  $('#pp').innerHTML = !P.state ? '' : isPlaying() ? PLAY_S : PAUSE_S;
   for(const s of stack){
     if(s.style !== 'split') continue;
     updateArt(s);
@@ -760,6 +771,14 @@ async function afterLogin(){
 
 async function init(){
   layout(); clock(); setInterval(clock, 10000);
+  applyTouch();
+  // Akku: nur wenn der Browser ihn verrät (Safari auf dem iPhone tut das nicht)
+  if(navigator.getBattery){
+    navigator.getBattery().then(b => {
+      const draw = () => { $('#batt').style.display = ''; $('#battfill').setAttribute('width', Math.max(1.5, 16 * b.level).toFixed(1)) };
+      draw(); b.addEventListener('levelchange', draw);
+    }).catch(() => {});
+  }
   onPlayer();
   stack.push(mainMenu()); show(0);
   const q = new URLSearchParams(location.search);
