@@ -71,7 +71,8 @@ svg{display:block}
 .row.on.nx .ch{display:block}
 .row.t2{height:46px;padding-left:0;gap:0}
 .row.t2 .th{flex:none;width:46px;height:46px;background:#d2d2d2;display:grid;place-items:center;color:#8a8a8a;overflow:hidden}
-.th img{width:100%;height:100%;object-fit:cover}
+.th{position:relative}
+.th img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .th svg{width:22px;height:22px}
 .row.t2 .tx{flex:1;min-width:0;padding:0 8px 0 12px}
 .row.t2 .a{display:block;font-size:17px;line-height:1.3}
@@ -93,7 +94,8 @@ svg{display:block}
 .np{position:absolute;inset:0;background:#fff}
 .np .cv{position:absolute;left:24px;top:calc((100% - 56px) / 2 - 90px);width:150px;height:150px;background:#d2d2d2;display:grid;place-items:center;color:#8a8a8a;
   box-shadow:0 1px 3px rgba(0,0,0,.25);-webkit-box-reflect:below 1px linear-gradient(transparent 70%,rgba(255,255,255,.35))}
-.np .cv img{width:100%;height:100%;object-fit:cover}
+.np .cv{overflow:hidden}
+.np .cv img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .np .cv svg{width:60px;height:60px}
 .np .info{position:absolute;left:196px;right:12px;top:calc((100% - 56px) / 2 - 105px);height:194px;display:flex;flex-direction:column;justify-content:center;gap:3px}
 .np .t1{font:700 20px/1.22 "Helvetica Neue",Helvetica,Arial,sans-serif;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -110,7 +112,8 @@ svg{display:block}
 .stage{position:absolute;left:0;right:0;top:calc(50% - 125px);height:180px;perspective:420px}
 .cov{position:absolute;left:50%;top:10px;width:150px;height:150px;margin-left:-75px;background:#d2d2d2;display:grid;place-items:center;color:#8a8a8a;
   transition:transform .28s ease,opacity .28s;-webkit-box-reflect:below 1px linear-gradient(transparent 68%,rgba(255,255,255,.4));backface-visibility:hidden}
-.cov img{width:100%;height:100%;object-fit:cover}
+.cov{overflow:hidden}
+.cov img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .cov svg{width:50px;height:50px}
 .cfinfo{position:absolute;left:12px;right:12px;top:calc(50% + 78px);text-align:center;font:700 16px/1.3 "Helvetica Neue",Helvetica,Arial,sans-serif}
 .cfinfo div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -434,7 +437,7 @@ function renderRows(s, reset = false){
   list.querySelector('.status')?.remove();
   const start = list.children.length;
   if(start < s.items.length) list.insertAdjacentHTML('beforeend', s.items.slice(start).map((it, k) => rowHTML(s, it, start + k)).join(''));
-  const st = s.loading ? 'Loading…' : (!s.items.length && s.msg) ? s.msg : null;
+  const st = s.loading ? (s.loadingText || 'Loading…') : (!s.items.length && s.msg) ? s.msg : null;
   if(st) list.insertAdjacentHTML('beforeend', `<div class="status">${esc(st)}</div>`);
   requestAnimationFrame(() => updateSb(s));
 }
@@ -464,7 +467,7 @@ async function loadMore(s){
   if(!s.loader || !s.started || s.loading || s.done) return;
   s.loading = true; if(s.kind === 'menu') renderRows(s);
   try{
-    const [items, next] = await s.loader(s.cursor);
+    const [items, next] = await s.loader(s.cursor, s);
     s.items.push(...items); s.cursor = next; s.done = !next;
     if(!s.items.length) s.msg = 'Nothing here';
   }catch(e){ s.msg = describe(e); s.done = true }
@@ -642,29 +645,80 @@ function albumMenu(a){
     const p = await page(`/albums/${a.id}/tracks`, c, {limit:50});
     return [p.items.filter(t => t?.uri).map(t => trackItem(t, a.uri, art)), p.next] }});
 }
-function songsMenu(){
-  const cfg = {
-    path:'/me/tracks', q:{limit:50},
-    pick:p => ({items:(p.items || []).filter(x => x?.track?.uri), next:p.next}),
-    name:x => x.track.name, key:x => x.track.uri,
-    recentKeys:e => [e.track.uri],
-    map:x => trackItem(x.track, collection())};
-  if(sortOf('songs') !== 'played') return Menu('Songs', {style:'thumbs', loader:sortedLoader('songs', cfg)});
-  const seen = new Set();
-  return Menu('Songs', {style:'thumbs', loader:async c => {
-    const first = [];
-    if(!c){
-      try{
-        for(const e of await recent()){
-          if(seen.has(e.track.uri)) continue;
-          seen.add(e.track.uri);
-          const ctx = ['album', 'playlist'].includes(e.context?.type) ? e.context.uri : null;
-          first.push(trackItem(e.track, ctx));
-        }
-      }catch(e){ toast(scopeHint(e)) }
+/* Songs = Lieblingssongs + Songs aus deinen Playlists + Songs aus deinen gespeicherten Alben (jeder Song nur einmal) */
+let allSongsCache = null;
+async function loadAllSongs(progress){
+  if(allSongsCache && Date.now() - allSongsCache.at < 30 * 60 * 1000) return allSongsCache.list;
+  const map = new Map();
+  const add = (t, ctx, added) => {
+    if(!t?.uri || t.is_local || t.type === 'episode') return;
+    const e = map.get(t.uri);
+    if(!e) map.set(t.uri, {t, ctx, added:added || ''});
+    else if(added && added > e.added) e.added = added;
+  };
+  const pages = async (url, q, each) => {
+    let p = await get(url, q);
+    for(let n = 0; ; n++){ each(p); progress(map.size); if(!p?.next || n > 300) break; p = await get(p.next) }
+  };
+  // 1. Lieblingssongs
+  await pages('/me/tracks', {limit:50}, p => (p.items || []).forEach(x => add(x?.track, collection(), x?.added_at)));
+  // 2. Gespeicherte Alben (die Songs stecken schon in der Antwort)
+  const albums = [];
+  await pages('/me/albums', {limit:50}, p => (p.items || []).forEach(x => x?.album && albums.push(x)));
+  for(const {album:a, added_at} of albums){
+    const withAlbum = t => ({...t, album:{name:a.name, images:a.images, uri:a.uri}});
+    let tp = a.tracks;
+    if(!tp) tp = await get(`/albums/${a.id}/tracks`, {limit:50});
+    for(let n = 0; tp; n++){
+      (tp.items || []).forEach(t => add(withAlbum(t), a.uri, added_at));
+      progress(map.size);
+      if(!tp.next || n > 20) break;
+      tp = await get(tp.next);
     }
-    const p = cfg.pick(c ? await get(c) : await get(cfg.path, cfg.q));
-    return [first.concat(p.items.filter(x => !seen.has(x.track.uri)).map(cfg.map)), p.next];
+  }
+  // 3. Eigene Playlists
+  const pls = [];
+  await pages('/me/playlists', {limit:50}, p => (p.items || []).forEach(x => x?.id && (!user || x.owner?.id === user.id) && pls.push(x)));
+  for(const pl of pls){
+    try{
+      await pages(`/playlists/${pl.id}/items`, {limit:50, additional_types:'track'},
+        p => (p.items || []).forEach(x => add(x?.item || x?.track, pl.uri, x?.added_at)));
+    }catch{}
+  }
+  const list = [...map.values()];
+  allSongsCache = {at:Date.now(), list};
+  return list;
+}
+function songsMenu(){
+  return Menu('Songs', {style:'thumbs', loader:async (c, self) => {
+    if(c) return [[], null];
+    const show = n => {
+      if(!self) return;
+      self.loadingText = `Loading… ${n} songs`;
+      if(self.kind === 'cf') renderCF(self); else renderRows(self);
+    };
+    const list = await loadAllSongs(show);
+    if(self) self.loadingText = null;
+    const mode = sortOf('songs');
+    let out;
+    if(mode === 'az'){
+      out = [...list].sort((a, b) => a.t.name.localeCompare(b.t.name, 'de', {sensitivity:'base', numeric:true}));
+    } else {
+      out = [...list].sort((a, b) => (b.added > a.added) - (b.added < a.added));
+      if(mode === 'played'){
+        const first = [], seen = new Set();
+        try{
+          for(const e of await recent()){
+            if(seen.has(e.track.uri)) continue;
+            seen.add(e.track.uri);
+            const ctx = ['album', 'playlist'].includes(e.context?.type) ? e.context.uri : null;
+            first.push({t:e.track, ctx});
+          }
+        }catch(e){ toast(scopeHint(e)) }
+        out = first.concat(out.filter(x => !seen.has(x.t.uri)));
+      }
+    }
+    return [out.map(x => trackItem(x.t, x.ctx)), null];
   }});
 }
 function podcastsMenu(){
@@ -758,7 +812,7 @@ function renderCF(s){
   const n = s.items.length;
   const info = s.cfEl.querySelector('.cfinfo');
   if(!n){
-    s.stage.innerHTML = `<div class="status" style="height:150px">${esc(s.loading || !s.started ? 'Loading…' : (s.msg || 'Nothing here'))}</div>`;
+    s.stage.innerHTML = `<div class="status" style="height:150px">${esc(s.loading || !s.started ? (s.loadingText || 'Loading…') : (s.msg || 'Nothing here'))}</div>`;
     info.firstChild.textContent = ''; info.lastChild.textContent = '';
     return;
   }
