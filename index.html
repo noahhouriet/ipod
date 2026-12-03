@@ -984,11 +984,13 @@ function layout(){
   const scale = sw / 400;
   Object.assign($('#scr').style, {width:sw + 'px', height:sh + 'px', left:(vw - sw) / 2 + 'px', top:top + 'px'});
   Object.assign($('#screen').style, {transform:`scale(${scale})`, height:(sh / scale) + 'px'});
-  // Verlauf genau über die ganze Bildschirmhöhe legen
-  document.documentElement.style.setProperty('--fullh', Math.max(vh + st + sb, screen.height) + 'px');
-  const wd = Math.min(vw * .72, vh * .37);
+  // Verlauf endet genau am unteren Rand der Web-Ansicht in --body5; den Streifen darunter füllt iOS mit derselben Farbe
+  document.documentElement.style.setProperty('--fullh', vh + 'px');
+  // Rad: mind. 30 pt Abstand zum Display, unten 12 pt über dem Home-Bereich
   const free = vh - sb - (top + sh);
-  Object.assign(W.style, {width:wd + 'px', height:wd + 'px', left:(vw - wd) / 2 + 'px', top:(top + sh + (free - wd) * .68) + 'px'});
+  const wd = Math.max(180, Math.min(vw * .72, vh * .37, free - 30 - 12));
+  const wtop = Math.max(top + sh + 30, vh - sb - 12 - wd);
+  Object.assign(W.style, {width:wd + 'px', height:wd + 'px', left:(vw - wd) / 2 + 'px', top:wtop + 'px'});
 }
 document.documentElement.style.setProperty('--sat', 'env(safe-area-inset-top)');
 document.documentElement.style.setProperty('--sab', 'env(safe-area-inset-bottom)');
