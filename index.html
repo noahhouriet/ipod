@@ -280,7 +280,17 @@ function logout(rebuild = true){
 
 /* ---------- Web API ---------- */
 class ApiError extends Error{ constructor(status, msg){ super(msg); this.status = status } }
-async function api(method, path, {query, json} = {}){
+/* Drosselung: Hintergrund-Anfragen mit Abstand, bei «zu viele Anfragen» wartet alles so lange wie Spotify vorgibt */
+let bgGap = 800, nextSlot = 0, pauseUntil = 0, pauseToastAt = 0;
+async function bgSlot(){
+  for(;;){
+    const now = Date.now(), t = Math.max(nextSlot, pauseUntil);
+    if(t <= now){ nextSlot = now + bgGap; return }
+    await sleep(t - now);
+  }
+}
+async function api(method, path, {query, json, bg = false} = {}){
+  if(bg) await bgSlot();
   const t = await token();
   const url = new URL(path.startsWith('http') ? path : 'https://api.spotify.com/v1' + path);
   if(query) for(const [k,v] of Object.entries(query)) url.searchParams.set(k, v);
@@ -289,9 +299,14 @@ async function api(method, path, {query, json} = {}){
   let r;
   for(let tryNo = 0; ; tryNo++){
     r = await fetch(url, opt);
-    if(r.status !== 429 || tryNo >= 3) break;
-    const wait = Math.min(15, +(r.headers.get('Retry-After') || 2)) * 1000;
-    await sleep(wait + tryNo * 500);
+    if(r.status !== 429) break;
+    const wait = Math.max(2, Math.min(300, +(r.headers.get('Retry-After') || 5))) * 1000;
+    pauseUntil = Math.max(pauseUntil, Date.now() + wait);
+    bgGap = Math.min(3000, Math.round(bgGap * 1.5));          // danach noch gemächlicher laden
+    if(Date.now() - pauseToastAt > 20000){ pauseToastAt = Date.now(); toast(`Spotify bremst kurz – geht in ${Math.ceil(wait / 1000)} s weiter`) }
+    if(!bg && (tryNo >= 1 || wait > 6000)) break;              // Bedienung nicht lange blockieren
+    if(bg && tryNo >= 6) break;
+    await sleep(wait);
   }
   const text = await r.text();
   let data = null; try{ data = text ? JSON.parse(text) : null }catch{}
@@ -299,6 +314,7 @@ async function api(method, path, {query, json} = {}){
   return data;
 }
 const get = (p, q) => api('GET', p, {query:q});
+const getBg = (p, q) => api('GET', p, {query:q, bg:true});
 const page = (path, cursor, q) => cursor ? get(cursor) : get(path, q);
 function describe(e){
   switch(e?.status){
@@ -324,7 +340,7 @@ function progress(now = Date.now()){
   const d = track()?.duration_ms || 0; return d ? Math.min(ms, d) : ms;
 }
 async function refresh(){
-  if(!refreshTok) return;
+  if(!refreshTok || Date.now() < pauseUntil) return;
   try{
     P.state = await get('/me/player', {additional_types:'track,episode'});
     P.anchorMs = P.state?.progress_ms || 0; P.anchorAt = Date.now();
@@ -333,7 +349,7 @@ async function refresh(){
   }catch{}
 }
 let pollTimer = null;
-function startPolling(){ stopPolling(); refresh(); pollTimer = setInterval(refresh, 2500) }
+function startPolling(){ stopPolling(); refresh(); pollTimer = setInterval(refresh, 4000) }
 function stopPolling(){ clearInterval(pollTimer); pollTimer = null }
 const refreshSoon = () => setTimeout(refresh, 450);
 
@@ -553,7 +569,7 @@ class Coll{
     // Wurde «weiter zurück» eingestellt als beim letzten Mal, muss ältere Musik nachgeladen werden
     const needOlder = this.cache && (this.cache.cut || '') > this.cut;
     this.mode = this.cache?.complete && this.incremental && !needOlder ? 'inc' : 'full';
-    const p = this.pick(await get(this.path, this.q));
+    const p = this.pick(await getBg(this.path, this.q));
     this.total = p.total; this.next = p.next;
     const c = this.cache, first = p.items[0];
     if(this.mode === 'inc' && c.total === p.total && c.items[0] && first && this.keyOf(first) === c.items[0].k && this.addedOf(first) === c.items[0].added){
@@ -586,10 +602,10 @@ class Coll{
     if(this.done) return;
     if(this.restart){
       this.restart = false; this.cache = null; this.reachedCut = false;
-      const p = this.pick(await get(this.path, this.q)); this.total = p.total; this.next = p.next; this.take(p.items); return;
+      const p = this.pick(await getBg(this.path, this.q)); this.total = p.total; this.next = p.next; this.take(p.items); return;
     }
     if(!this.next){ this.finish(); return }
-    const p = this.pick(await get(this.next)); this.next = p.next; this.take(p.items);
+    const p = this.pick(await getBg(this.next)); this.next = p.next; this.take(p.items);
     if(++this.pages % 4 === 0 && !this.done && this.mode === 'full' && !LIB[this.key]?.complete) this.save(false);
   }
   finish(){
@@ -630,6 +646,7 @@ async function syncLibrary(force = false){
   libKeys.forEach(notifyLib);
   try{
     await libLoad();
+    if(!user){ try{ user = await getBg('/me'); stack.forEach(s => s.isMain && (s.items = mainItems())) }catch{} }
     try{ await recent() }catch{}                                   // 1. zuletzt gehört
     const colls = [C.liked, C.albums, C.playlists, C.artists, C.shows];
     for(const c of colls){ try{ await c.begin() }catch(e){ c.done = true; c.error = describe(e); syncError ||= c.error } }   // 2. neueste Einträge jeder Sammlung
@@ -659,7 +676,7 @@ async function syncPlaylistItems(){
     if(c && (pl.snapshot_id ? c.snap === pl.snapshot_id : Date.now() - c.at < 864e5)) continue;   // unverändert
     try{
       const items = await fetchAll(`/playlists/${pl.id}/items`, {limit:50, additional_types:'track'},
-        p => (p.items || []).map(x => ({added:x?.added_at || '', t:slimTrack(x?.item || x?.track)})).filter(x => x.t?.uri), 200);
+        p => (p.items || []).map(x => ({added:x?.added_at || '', t:slimTrack(x?.item || x?.track)})).filter(x => x.t?.uri), 200, true);
       LIB.plItems[pl.id] = {snap:pl.snapshot_id, at:Date.now(), items};
       DB.set('plItems', LIB.plItems); notifyLib('plItems');
     }catch{}
@@ -674,16 +691,17 @@ async function fillAlbumTracks(){
   for(const e of C.albums.view()){
     const a = e.d; if(!a.tracksNext) continue;
     try{
-      let p = await get(a.tracksNext);
-      for(let n = 0; p; n++){ a.tracks.push(...(p.items || []).filter(t => t?.uri).map(slimTrack)); if(!p.next || n > 20) break; p = await get(p.next) }
+      let p = await getBg(a.tracksNext);
+      for(let n = 0; p; n++){ a.tracks.push(...(p.items || []).filter(t => t?.uri).map(slimTrack)); if(!p.next || n > 20) break; p = await getBg(p.next) }
       a.tracksNext = null; changed = true;
     }catch{}
   }
   if(changed){ DB.set('albums', LIB.albums); notifyLib('albums') }
 }
-async function fetchAll(path, q, pick, maxPages = 50){
-  const out = []; let p = await get(path, q);
-  for(let n = 0; ; n++){ out.push(...pick(p)); if(!p?.next || n >= maxPages) break; p = await get(p.next) }
+async function fetchAll(path, q, pick, maxPages = 50, bg = false){
+  const g = bg ? getBg : get;
+  const out = []; let p = await g(path, q);
+  for(let n = 0; ; n++){ out.push(...pick(p)); if(!p?.next || n >= maxPages) break; p = await g(p.next) }
   return out;
 }
 
@@ -1274,7 +1292,8 @@ W.addEventListener('pointercancel', endWheel);
 /* ---------- Gehäuse-Layout (Proportionen des iPod classic) ---------- */
 function layout(){
   // Display wie in der ersten Version (92 % breit, 47 % hoch, knapp unter der Statusleiste); Rad im unteren Bereich
-  const vw = innerWidth, vh = innerHeight;
+  const vw = innerWidth;
+  const vh = Math.min(innerHeight, visualViewport?.height || Infinity, document.documentElement.clientHeight || Infinity);
   const cs = getComputedStyle(document.documentElement);
   const st = parseFloat(cs.getPropertyValue('--sat')) || 0, sb = parseFloat(cs.getPropertyValue('--sab')) || 0;
   const sw = vw * .92, sh = vh * .47, top = st + vh * .025 + 18;
@@ -1304,6 +1323,10 @@ function safeLayout(){
   stack.forEach(s => s.listEl && updateSb(s));
 }
 addEventListener('resize', safeLayout);
+visualViewport?.addEventListener('resize', safeLayout);
+addEventListener('pageshow', safeLayout);
+// iOS liefert die richtige Höhe manchmal erst kurz nach dem Start
+[100, 400, 1200, 3000].forEach(t => setTimeout(safeLayout, t));
 
 /* ---------- Setup & Hinweise ---------- */
 const sheet = $('#sheet'), card = $('#card');
