@@ -153,7 +153,7 @@ const SPK3 = '<svg viewBox="0 0 22 14" fill="none" stroke="currentColor" stroke-
 
 const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');
 const SCOPES = ['user-read-playback-state','user-modify-playback-state','user-read-currently-playing','user-library-read',
-  'playlist-read-private','playlist-read-collaborative','user-follow-read','user-read-private'].join(' ');
+  'playlist-read-private','playlist-read-collaborative','user-follow-read','user-read-private','user-read-recently-played','user-read-playback-position'].join(' ');
 
 let clientId = LS.get('kr_client') || '';
 let access = null, expiry = 0, refreshTok = LS.get('kr_refresh'), refreshing = null;
@@ -392,31 +392,127 @@ function mainMenu(){
   return Menu('iPod', {style:'split', items:[
     {title:'Playlists', push:playlistsMenu},
     {title:'Artists', push:artistsMenu},
-    {title:'Albums', push:() => Menu('Albums', {style:'thumbs', loader:async c => {
-      const p = await page('/me/albums', c, {limit:50});
-      return [p.items.filter(x => x?.album).map(x => albumItem(x.album)), p.next] }})},
-    {title:'Songs', push:() => Menu('Songs', {style:'thumbs', loader:async c => {
-      const p = await page('/me/tracks', c, {limit:50});
-      return [p.items.filter(x => x?.track).map(x => trackItem(x.track, collection())), p.next] }})},
+    {title:'Albums', push:albumsMenu},
+    {title:'Songs', push:songsMenu},
+    {title:'Podcasts', push:podcastsMenu},
     {title:'Shuffle Songs', chev:false, run:async () => {
       await run(() => api('PUT', '/me/player/shuffle', {query:{state:'true'}}));
       await playCtx(collection(), null) }},
     {title:'Settings', push:settingsMenu},
     {title:'Now Playing', np:true}]});
 }
+/* Sortierung: zuletzt gehört, zuletzt hinzugefügt, A–Z */
+const SORTS = ['played', 'added', 'az'];
+const SORT_LABEL = {played:'Recently Played', added:'Recently Added', az:'A–Z'};
+const sortOf = cat => { const v = LS.get('kr_sort_' + cat); return SORTS.includes(v) ? v : 'added' };
+const scopeHint = e => (e?.status === 401 || e?.status === 403)
+  ? 'Für «Recently Played» einmal Sign Out und neu verbinden' : describe(e);
+let recentCache = null, recentAt = 0;
+async function recent(){
+  if(recentCache && Date.now() - recentAt < 30000) return recentCache;
+  const r = await get('/me/player/recently-played', {limit:50});
+  recentCache = (r?.items || []).filter(x => x?.track); recentAt = Date.now();
+  return recentCache;
+}
+async function loadAll(cfg){
+  const out = []; let p = cfg.pick(await get(cfg.path, cfg.q)), n = 0;
+  for(;;){ out.push(...p.items); if(!p.next || ++n > 200) break; p = cfg.pick(await get(p.next)) }
+  return out;
+}
+function sortedLoader(cat, cfg){
+  const mode = sortOf(cat);
+  if(mode === 'added') return async c => {
+    const p = cfg.pick(c ? await get(c) : await get(cfg.path, cfg.q));
+    return [p.items.map(cfg.map), p.next];
+  };
+  return async () => {
+    const raw = await loadAll(cfg);
+    let list;
+    if(mode === 'az'){
+      list = [...raw].sort((a, b) => cfg.name(a).localeCompare(cfg.name(b), 'de', {sensitivity:'base', numeric:true}));
+    } else {
+      const rank = new Map();
+      try{ (await recent()).forEach((e, i) => cfg.recentKeys(e).forEach(k => { if(k && !rank.has(k)) rank.set(k, i) })) }
+      catch(e){ toast(scopeHint(e)) }
+      const R = x => rank.has(cfg.key(x)) ? rank.get(cfg.key(x)) : Infinity;
+      list = raw.map((x, i) => [x, i]).sort((a, b) => (R(a[0]) - R(b[0])) || (a[1] - b[1])).map(a => a[0]);
+    }
+    return [list.map(cfg.map), null];
+  };
+}
+const playlistItem = pl => ({title:pl.name, sub:pl.owner?.display_name, img:img(pl.images), push:() => Menu(pl.name, {style:'thumbs', loader:async c2 => {
+  const q = await page(`/playlists/${pl.id}/items`, c2, {limit:50, additional_types:'track'});
+  return [q.items.map(x => x?.item || x?.track).filter(t => t?.uri).map(t => trackItem(t, pl.uri)), q.next] }})});
+const artistItem = ar => ({title:ar.name, img:img(ar.images), push:() => Menu(ar.name, {style:'thumbs', loader:async c2 => {
+  const p = await page(`/artists/${ar.id}/albums`, c2, {include_groups:'album,single', limit:10});
+  return [p.items.filter(Boolean).map(albumItem), p.next] }})});
+
 function playlistsMenu(){
-  return Menu('Playlists', {style:'thumbs', loader:async c => {
-    const p = await page('/me/playlists', c, {limit:50});
-    return [p.items.filter(Boolean).map(pl => ({title:pl.name, sub:pl.owner?.display_name, img:img(pl.images), push:() => Menu(pl.name, {style:'thumbs', loader:async c2 => {
-      const q = await page(`/playlists/${pl.id}/items`, c2, {limit:50, additional_types:'track'});
-      return [q.items.map(x => x?.item || x?.track).filter(t => t?.uri).map(t => trackItem(t, pl.uri)), q.next] }})})), p.next] }});
+  return Menu('Playlists', {style:'thumbs', loader:sortedLoader('playlists', {
+    path:'/me/playlists', q:{limit:50},
+    pick:p => ({items:(p.items || []).filter(x => x?.uri), next:p.next}),
+    name:x => x.name, key:x => x.uri,
+    recentKeys:e => [e.context?.type === 'playlist' ? e.context.uri : null],
+    map:playlistItem})});
 }
 function artistsMenu(){
-  return Menu('Artists', {style:'thumbs', loader:async c => {
-    const r = c ? await get(c) : await get('/me/following', {type:'artist', limit:50});
-    return [r.artists.items.filter(Boolean).map(ar => ({title:ar.name, img:img(ar.images), push:() => Menu(ar.name, {style:'thumbs', loader:async c2 => {
-      const p = await page(`/artists/${ar.id}/albums`, c2, {include_groups:'album,single', limit:10});
-      return [p.items.filter(Boolean).map(albumItem), p.next] }})})), r.artists.next] }});
+  return Menu('Artists', {style:'thumbs', loader:sortedLoader('artists', {
+    path:'/me/following', q:{type:'artist', limit:50},
+    pick:r => ({items:(r.artists?.items || []).filter(x => x?.uri), next:r.artists?.next}),
+    name:x => x.name, key:x => x.uri,
+    recentKeys:e => (e.track.artists || []).map(a => a.uri),
+    map:artistItem})});
+}
+function albumsMenu(){
+  return Menu('Albums', {style:'thumbs', loader:sortedLoader('albums', {
+    path:'/me/albums', q:{limit:50},
+    pick:p => ({items:(p.items || []).filter(x => x?.album), next:p.next}),
+    name:x => x.album.name, key:x => x.album.uri,
+    recentKeys:e => [e.track.album?.uri, e.context?.type === 'album' ? e.context.uri : null],
+    map:x => albumItem(x.album)})});
+}
+function podcastsMenu(){
+  return Menu('Podcasts', {style:'thumbs', loader:async c => {
+    const p = await page('/me/shows', c, {limit:20});
+    return [(p.items || []).map(x => x?.show).filter(s => s?.id).map(showItem), p.next] }});
+}
+const showItem = sh => ({title:sh.name, sub:sh.total_episodes ? sh.total_episodes + ' Episodes' : '', img:img(sh.images), push:() => {
+  const art = img(sh.images);
+  return Menu(sh.name, {style:'thumbs', loader:async c => {
+    const p = await page(`/shows/${sh.id}/episodes`, c, {limit:20});
+    return [(p.items || []).filter(e => e?.uri).map(e => episodeItem(e, sh.uri, art)), p.next] }});
+}});
+function episodeItem(e, showUri, art){
+  const date = e.release_date ? new Date(e.release_date + 'T12:00:00').toLocaleDateString('de-CH', {day:'numeric', month:'short', year:'numeric'}) : '';
+  const mins = e.duration_ms ? Math.round(e.duration_ms / 60000) + ' Min.' : '';
+  const done = e.resume_point?.fully_played ? ' · ✓' : '';
+  return {title:e.name, sub:[date, mins].filter(Boolean).join(' · ') + done, img:img(e.images) || art, chev:false, run:() => playCtx(showUri, e.uri)};
+}
+function songsMenu(){
+  const cfg = {
+    path:'/me/tracks', q:{limit:50},
+    pick:p => ({items:(p.items || []).filter(x => x?.track?.uri), next:p.next}),
+    name:x => x.track.name, key:x => x.track.uri,
+    recentKeys:e => [e.track.uri],
+    map:x => trackItem(x.track, collection())};
+  if(sortOf('songs') !== 'played') return Menu('Songs', {style:'thumbs', loader:sortedLoader('songs', cfg)});
+  // Zuerst die zuletzt gehörten Songs, danach deine Lieblingssongs
+  const seen = new Set();
+  return Menu('Songs', {style:'thumbs', loader:async c => {
+    const first = [];
+    if(!c){
+      try{
+        for(const e of await recent()){
+          if(seen.has(e.track.uri)) continue;
+          seen.add(e.track.uri);
+          const ctx = ['album', 'playlist'].includes(e.context?.type) ? e.context.uri : null;
+          first.push(trackItem(e.track, ctx));
+        }
+      }catch(e){ toast(scopeHint(e)) }
+    }
+    const p = cfg.pick(c ? await get(c) : await get(cfg.path, cfg.q));
+    return [first.concat(p.items.filter(x => !seen.has(x.track.uri)).map(cfg.map)), p.next];
+  }});
 }
 function albumMenu(a){
   const art = img(a.images);
@@ -431,6 +527,10 @@ function settingsMenu(){
     if(refreshTok){
       items.push({title:'Account', sub:user?.display_name || user?.id || 'Spotify', chev:false});
       items.push({title:'Devices', push:devicesMenu});
+    }
+    for(const [cat, label] of [['playlists','Playlists'], ['artists','Artists'], ['albums','Albums'], ['songs','Songs']]){
+      items.push({title:'Sort ' + label, sub:SORT_LABEL[sortOf(cat)], chev:false, run:() => {
+        LS.set('kr_sort_' + cat, SORTS[(SORTS.indexOf(sortOf(cat)) + 1) % SORTS.length]); build() }});
     }
     items.push({title:'Clicker', sub:clickOn ? 'On' : 'Off', chev:false, run:() => {
       clickOn = !clickOn; LS.set('kr_click', clickOn ? '1' : '0'); build() }});
