@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="iPod">
-<meta name="theme-color" content="#0d0d0f">
+<meta name="theme-color" content="#DCDCDD">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="manifest" href="manifest.webmanifest">
 <title>iPod</title>
@@ -25,14 +25,14 @@
 }
 :root[data-theme=u2]{--wheel:#E9342C}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--sur2)}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--body1)}
 body{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:#000}
 svg{display:block}
 
-#surround{position:fixed;inset:0;background:radial-gradient(circle at 50% 42%,var(--sur1),var(--sur2) 62%)}
-#dev{position:absolute;border-radius:var(--rad);
+#surround{display:none}
+#dev{position:fixed;inset:0;
   background:linear-gradient(var(--body1) 0%,var(--body2) 45%,var(--body3) 60%,var(--body4) 80%,var(--body5) 100%);
-  box-shadow:0 1.5px 2px rgba(0,0,0,.28),0 18px 26px rgba(0,0,0,.32),inset 0 0 0 1.6px rgba(255,255,255,.55),inset 0 -14px 22px -10px rgba(0,0,0,.22)}
+  }
 #dev::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;mix-blend-mode:overlay;opacity:var(--grain);
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E")}
 #dev::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
@@ -89,11 +89,11 @@ svg{display:block}
 
 /* Now Playing */
 .np{position:absolute;inset:0;background:#fff}
-.np .cv{position:absolute;left:24px;top:22px;width:150px;height:150px;background:#d2d2d2;display:grid;place-items:center;color:#8a8a8a;
+.np .cv{position:absolute;left:24px;top:calc((100% - 56px) / 2 - 90px);width:150px;height:150px;background:#d2d2d2;display:grid;place-items:center;color:#8a8a8a;
   box-shadow:0 1px 3px rgba(0,0,0,.25);-webkit-box-reflect:below 1px linear-gradient(transparent 70%,rgba(255,255,255,.35))}
 .np .cv img{width:100%;height:100%;object-fit:cover}
 .np .cv svg{width:60px;height:60px}
-.np .info{position:absolute;left:196px;right:12px;top:0;height:194px;display:flex;flex-direction:column;justify-content:center;gap:3px}
+.np .info{position:absolute;left:196px;right:12px;top:calc((100% - 56px) / 2 - 105px);height:194px;display:flex;flex-direction:column;justify-content:center;gap:3px}
 .np .t1{font:700 20px/1.12 "Helvetica Neue",Helvetica,Arial,sans-serif;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .np .t2,.np .t3,.np .t4{font:700 16px/1.2 "Helvetica Neue",Helvetica,Arial,sans-serif;color:#4D4D4D;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .np .t5{font:700 12px/1.2 "Helvetica Neue",Helvetica,Arial,sans-serif;color:#8a8a8a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
@@ -105,12 +105,12 @@ svg{display:block}
 
 /* Cover Flow */
 .cf{position:absolute;inset:0;background:#fff;overflow:hidden}
-.stage{position:absolute;left:0;right:0;top:12px;height:180px;perspective:420px}
+.stage{position:absolute;left:0;right:0;top:calc(50% - 125px);height:180px;perspective:420px}
 .cov{position:absolute;left:50%;top:10px;width:150px;height:150px;margin-left:-75px;background:#d2d2d2;display:grid;place-items:center;color:#8a8a8a;
   transition:transform .28s ease,opacity .28s;-webkit-box-reflect:below 1px linear-gradient(transparent 68%,rgba(255,255,255,.4));backface-visibility:hidden}
 .cov img{width:100%;height:100%;object-fit:cover}
 .cov svg{width:50px;height:50px}
-.cfinfo{position:absolute;left:12px;right:12px;bottom:14px;text-align:center;font:700 16px/1.25 "Helvetica Neue",Helvetica,Arial,sans-serif}
+.cfinfo{position:absolute;left:12px;right:12px;top:calc(50% + 80px);text-align:center;font:700 16px/1.25 "Helvetica Neue",Helvetica,Arial,sans-serif}
 .cfinfo div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cfl{position:absolute;left:50px;top:8px;width:300px;bottom:0;background:#fff;border:1px solid #9a9a9a;border-bottom:0;z-index:999;
   display:flex;flex-direction:column;transform-origin:50% 40%;animation:flipin .32s ease both}
@@ -222,7 +222,7 @@ const THEME_LABEL = {silver:'Silver', dark:'Black', u2:'U2'};
 const applyTouch = () => $('#screen').classList.toggle('notouch', !touchOn);
 const applyTheme = () => {
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name=theme-color]').content = theme === 'silver' ? '#0d0d0f' : '#c9c9ce';
+  document.querySelector('meta[name=theme-color]').content = theme === 'silver' ? '#DCDCDD' : '#616063';
 };
 
 /* ---------- Login (PKCE) ---------- */
@@ -959,19 +959,17 @@ W.addEventListener('pointercancel', endWheel);
 
 /* ---------- Gehäuse-Layout (Proportionen des iPod classic) ---------- */
 function layout(){
+  // Positionen wie in der ersten Version: Display oben (92 % breit, 47 % hoch), Rad mittig im Platz darunter
   const vw = innerWidth, vh = innerHeight;
   const cs = getComputedStyle(document.documentElement);
   const st = parseFloat(cs.getPropertyValue('--sat')) || 0, sb = parseFloat(cs.getPropertyValue('--sab')) || 0;
-  const availH = vh - st - sb - 24, availW = vw - 20;
-  const w = Math.min(availW, availH / (103.5 / 61.8)), h = w * 103.5 / 61.8;
-  const dev = $('#dev');
-  Object.assign(dev.style, {width:w + 'px', height:h + 'px', left:(vw - w) / 2 + 'px', top:(st + (vh - st - sb - h) / 2) + 'px'});
-  dev.style.setProperty('--rad', (w * .105) + 'px');
-  const sw = w * .869, sh = sw * .75;
-  Object.assign($('#scr').style, {width:sw + 'px', height:sh + 'px', left:(w - sw) / 2 + 'px', top:(h * .043) + 'px'});
-  $('#screen').style.transform = `scale(${sw / 400})`;
-  const wd = w * .631;
-  Object.assign(W.style, {width:wd + 'px', height:wd + 'px', left:(w - wd) / 2 + 'px', top:(h * .707 - wd / 2) + 'px'});
+  const sw = vw * .92, sh = vh * .47, top = st + vh * .025;
+  const scale = sw / 400;
+  Object.assign($('#scr').style, {width:sw + 'px', height:sh + 'px', left:(vw - sw) / 2 + 'px', top:top + 'px'});
+  Object.assign($('#screen').style, {transform:`scale(${scale})`, height:(sh / scale) + 'px'});
+  const wd = Math.min(vw * .70, vh * .36);
+  const free = vh - sb - (top + sh);
+  Object.assign(W.style, {width:wd + 'px', height:wd + 'px', left:(vw - wd) / 2 + 'px', top:(top + sh + (free - wd) / 2) + 'px'});
 }
 document.documentElement.style.setProperty('--sat', 'env(safe-area-inset-top)');
 document.documentElement.style.setProperty('--sab', 'env(safe-area-inset-bottom)');
