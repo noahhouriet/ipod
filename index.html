@@ -25,13 +25,15 @@
 }
 :root[data-theme=u2]{--wheel:#E9342C}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--body5)}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none}
+html{background-color:var(--body5);background-repeat:no-repeat;background-size:100% var(--fullh,100lvh);
+  background-image:linear-gradient(var(--body1) 0%,var(--body2) 45%,var(--body3) 60%,var(--body4) 80%,var(--body5) 100%)}
+body{background:transparent}
 body{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:#000}
 svg{display:block}
 
 #surround{display:none}
-#dev{position:fixed;top:0;left:0;right:0;bottom:calc(-1 * env(safe-area-inset-bottom));min-height:100lvh;
-  background:linear-gradient(var(--body1) 0%,var(--body2) 45%,var(--body3) 60%,var(--body4) 80%,var(--body5) 100%);
+#dev{position:fixed;inset:0;background:none;
   }
 #dev::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;mix-blend-mode:overlay;opacity:var(--grain);
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.95' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E")}
@@ -571,8 +573,12 @@ function mainItems(){
     {title:'Connect Spotify', chev:false, run:login},
     {title:'Settings', push:settingsMenu}];
   const items = [
-    {title:'Music', push:musicMenu},
     {title:'Cover Flow', push:coverFlow},
+    {title:'Playlists', push:playlistsMenu},
+    {title:'Artists', push:artistsMenu},
+    {title:'Albums', push:albumsMenu},
+    {title:'Songs', push:songsMenu},
+    {title:'Podcasts', push:podcastsMenu},
     {title:'Settings', push:settingsMenu},
     {title:'Shuffle Songs', chev:false, run:shuffleSongs}];
   if(P.state?.item) items.push({title:'Now Playing', np:true});
@@ -974,10 +980,12 @@ function layout(){
   const vw = innerWidth, vh = innerHeight;
   const cs = getComputedStyle(document.documentElement);
   const st = parseFloat(cs.getPropertyValue('--sat')) || 0, sb = parseFloat(cs.getPropertyValue('--sab')) || 0;
-  const sw = vw * .92, sh = vh * .47, top = st + vh * .025;
+  const sw = vw * .92, sh = vh * .47, top = st + vh * .025 + 18;
   const scale = sw / 400;
   Object.assign($('#scr').style, {width:sw + 'px', height:sh + 'px', left:(vw - sw) / 2 + 'px', top:top + 'px'});
   Object.assign($('#screen').style, {transform:`scale(${scale})`, height:(sh / scale) + 'px'});
+  // Verlauf genau über die ganze Bildschirmhöhe legen
+  document.documentElement.style.setProperty('--fullh', Math.max(vh + st + sb, screen.height) + 'px');
   const wd = Math.min(vw * .72, vh * .37);
   const free = vh - sb - (top + sh);
   Object.assign(W.style, {width:wd + 'px', height:wd + 'px', left:(vw - wd) / 2 + 'px', top:(top + sh + (free - wd) * .68) + 'px'});
