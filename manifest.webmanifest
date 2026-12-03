@@ -1,0 +1,14 @@
+{
+  "name": "Klickrad",
+  "short_name": "Klickrad",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#dedede",
+  "theme_color": "#dedede",
+  "icons": [
+    { "src": "icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
