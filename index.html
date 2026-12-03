@@ -14,12 +14,12 @@
 <style>
 /* Design nach iPlayr (keremersu35/ipod-player, MIT): iPod classic 6. Generation */
 :root{
-  --body1:#DCDCDD;--body2:#D5D5D6;--body3:#CDCDCE;--body4:#BDBDBE;--body5:#A9A9AA;
+  --body1:#DCDCDD;--body2:#D6D6D7;--body3:#CFCFD0;--body4:#C6C6C7;--body5:#BEBEBF;
   --wheel:#F2F2F2;--glyph:#9D9FA2;--center1:#e9e9ea;--center2:#c9c9cb;--grain:.55;
   --sur1:#3A3B3F;--sur2:#0D0D0F;
 }
 :root[data-theme=dark],:root[data-theme=u2]{
-  --body1:#616063;--body2:#5D5B5E;--body3:#575558;--body4:#444345;--body5:#2C2C2E;
+  --body1:#616063;--body2:#5B5A5D;--body3:#545356;--body4:#4A494C;--body5:#403F42;
   --wheel:#2D2D2F;--glyph:#D0D0D2;--center1:#5a5a5d;--center2:#3c3c3f;--grain:.25;
   --sur1:#F7F7F9;--sur2:#C9C9CE;
 }
@@ -27,7 +27,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none}
 html{background-color:var(--body5);background-repeat:no-repeat;background-size:100% var(--fullh,100lvh);
-  background-image:linear-gradient(var(--body1) 0%,var(--body2) 45%,var(--body3) 60%,var(--body4) 80%,var(--body5) 100%)}
+  background-image:linear-gradient(var(--body1) 0%,var(--body2) 20%,var(--body3) 35%,var(--body4) 50%,var(--body5) 62%,var(--body5) 100%)}
 body{background:transparent}
 body{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:#000}
 svg{display:block}
@@ -986,10 +986,13 @@ function layout(){
   Object.assign($('#screen').style, {transform:`scale(${scale})`, height:(sh / scale) + 'px'});
   // Verlauf endet genau am unteren Rand der Web-Ansicht in --body5; den Streifen darunter füllt iOS mit derselben Farbe
   document.documentElement.style.setProperty('--fullh', vh + 'px');
-  // Rad: mind. 30 pt Abstand zum Display, unten 12 pt über dem Home-Bereich
-  const free = vh - sb - (top + sh);
-  const wd = Math.max(180, Math.min(vw * .72, vh * .37, free - 30 - 12));
-  const wtop = Math.max(top + sh + 30, vh - sb - 12 - wd);
+  // Rad: mind. 36 pt Abstand zum Display, ganz unten direkt über dem Home-Bereich
+  // Rad darf bis in den Home-Bereich reichen (nur 10 pt Rand), damit es möglichst tief sitzt
+  const bottom = vh - Math.min(sb, 10);
+  const free = bottom - (top + sh);
+  const wd = Math.max(180, Math.min(vw * .78, vh * .40, free - 24));
+  // so tief wie möglich, aber ganz sichtbar (4 pt über dem unteren Rand der App)
+  const wtop = Math.max(top + sh + 24, vh - 4 - wd);
   Object.assign(W.style, {width:wd + 'px', height:wd + 'px', left:(vw - wd) / 2 + 'px', top:wtop + 'px'});
 }
 document.documentElement.style.setProperty('--sat', 'env(safe-area-inset-top)');
