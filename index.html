@@ -563,7 +563,7 @@ const slimEp = e => ({name:e.name, uri:e.uri, release_date:e.release_date, durat
 const thisYear = new Date().getFullYear();
 const LOADS = ['max', ...Array.from({length:thisYear - 2008 + 1}, (_, i) => String(thisYear - i))];
 const LOAD_LABEL = v => v === 'max' ? 'Max' : 'Since ' + v;
-const LOAD_DEFAULT = {songs:'2024', albums:'2024', artists:'2024'};
+const LOAD_DEFAULT = {songs:'2023', albums:'2023', artists:'2023'};
 const loadOf = cat => LOADS.includes(LS.get('kr_load_' + cat)) ? LS.get('kr_load_' + cat) : (LOAD_DEFAULT[cat] || 'max');
 const cutoffOf = cat => {
   const v = cat && loadOf(cat); if(!v || v === 'max') return '';
@@ -732,7 +732,7 @@ function notifyLib(key){
   clearTimeout(notifyTimers[key]);
   notifyTimers[key] = setTimeout(() => {
     stack.forEach(s => { if(s.live?.includes(key)) refreshLive(s) });
-    if(key === 'albums') refreshArtPool();
+    if(key === 'albums' || key === 'liked') refreshArtPool();
   }, 400);
 }
 const isSyncing = keys => keys.some(k => k === 'plItems' ? plSyncing : (C[k] && !C[k].done)) || (syncing && keys.some(k => !LIB[k]));
@@ -787,7 +787,7 @@ function swrMenu(title, key, fetchList, map){
 /* ---------- Bilder rechts im Menü (schwenkend wie beim 6G) ---------- */
 let artPool = [];
 function refreshArtPool(){
-  const pool = C.albums.view().slice(0, 40).map(e => img(e.d.images, true)).filter(Boolean).sort(() => Math.random() - .5);
+  const pool = allAlbums().slice(0, 40).map(e => img(e.d.images, true)).filter(Boolean).sort(() => Math.random() - .5);
   const had = artPool.length; artPool = pool;
   if(!had && pool.length) stack.forEach(s => s.artEl && startArt(s));
 }
@@ -894,7 +894,22 @@ async function shuffleSongs(){
 }
 function mainMenu(){ return Menu('iPod', {style:'split', items:mainItems(), isMain:true}) }
 
-const albumsCompute = async () => (await sortList('albums', C.albums.view(), {
+/* Alben wie beim iPod: gespeicherte Alben + Alben deiner Lieblingssongs + Alben der Songs in deinen Playlists */
+function allAlbums(){
+  const cut = cutoffOf('albums'), m = new Map();
+  const add = (a, added, artists) => {
+    if(!a?.uri || !a.name) return;
+    const e = m.get(a.uri);
+    if(!e) m.set(a.uri, {added:added || '', d:{id:a.id || a.uri.split(':').pop(), name:a.name, uri:a.uri, images:a.images || [],
+      artists:a.artists?.length ? a.artists : (artists || []), tracks:a.tracks, tracksNext:a.tracksNext}});
+    else if(added > e.added) e.added = added;
+  };
+  C.albums.view().forEach(e => add(e.d, e.added));
+  C.liked.view().forEach(e => add(e.d.album, e.added, e.d.artists));
+  Object.values(LIB.plItems || {}).forEach(v => v.items.forEach(x => add(x.t?.album, x.added, x.t?.artists)));
+  return [...m.values()].filter(e => !cut || !e.added || e.added >= cut).sort((a, b) => (b.added > a.added) - (b.added < a.added));
+}
+const albumsCompute = async () => (await sortList('albums', allAlbums(), {
   name:e => e.d.name, key:e => e.d.uri,
   recentKeys:e => [e.track.album?.uri, e.context?.type === 'album' ? e.context.uri : null]})).map(e => albumItem(e.d));
 function playlistsMenu(){
@@ -932,7 +947,7 @@ function artistsMenu(){
   return liveMenu('Artists', ['artists', 'liked', 'albums'], async () => (await sortList('artists', allArtists(),
     {name:e => e.d.name, key:e => e.d.uri, recentKeys:e => (e.track.artists || []).map(a => a.uri)})).map(e => artistItem(e.d)));
 }
-function albumsMenu(){ return liveMenu('Albums', ['albums'], albumsCompute) }
+function albumsMenu(){ return liveMenu('Albums', ['albums', 'liked', 'plItems'], albumsCompute) }
 function albumMenu(a){
   const art = img(a.images), big = img(a.images, true);
   const map = t => trackItem({...t, album:t.album || {name:a.name, uri:a.uri, images:a.images}}, a.uri, art, big);
@@ -1057,7 +1072,7 @@ function devicesMenu(){
 /* ---------- Cover Flow (für Alben, Playlists, Artists, Songs, Podcasts) ---------- */
 const CF = {size:150, tilt:.7, spacing:.2, radius:6};
 const VIEWS = {list:'List', cf:'Cover Flow'};
-const VIEW_DEFAULT = {playlists:'cf', artists:'cf', albums:'cf', songs:'list', podcasts:'list'};
+const VIEW_DEFAULT = {playlists:'cf', artists:'list', albums:'cf', songs:'list', podcasts:'list'};
 const viewOf = cat => { const v = LS.get('kr_view_' + cat); return v === 'cf' || v === 'list' ? v : (VIEW_DEFAULT[cat] || 'list') };
 /* Gleiche Einträge wie die Liste, nur als Cover Flow */
 function cfScreen(title, loader){
@@ -1065,7 +1080,7 @@ function cfScreen(title, loader){
     open:false, rows:[], tsel:0};
 }
 const asView = (cat, menu) => viewOf(cat) === 'cf' ? cfScreen(menu.title, menu.loader) : menu;
-function coverFlow(){ return cfScreen('Cover Flow', liveMenu('Cover Flow', ['albums'], albumsCompute).loader) }
+function coverFlow(){ return cfScreen('Cover Flow', liveMenu('Cover Flow', ['albums', 'liked', 'plItems'], albumsCompute).loader) }
 function buildCF(s, pane){
   pane.innerHTML = '<div class="cf"><div class="stage"></div><div class="cfinfo"><div class="t"></div><div class="u"></div></div></div>';
   s.cfEl = pane.firstChild; s.stage = pane.querySelector('.stage'); s.covers = new Map();
