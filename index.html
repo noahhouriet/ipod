@@ -1611,7 +1611,1112 @@ quiz(W, H){
   };
 }
 };
-const GAME_LIST = [['brick', 'Brick'], ['quiz', 'Music Quiz'], ['parachute', 'Parachute'], ['solitaire', 'Solitaire']];
+/* ---------- Weitere Games mit freien Spielregeln ---------- */
+function gCard(g, c, x, y, w, h, back){
+  if(back){
+    const gr = g.createLinearGradient(0, y, 0, y + h); gr.addColorStop(0, '#4b9fe8'); gr.addColorStop(1, '#1d5fae');
+    g.fillStyle = gr; rr(g, x, y, w, h, 3); g.fill(); g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1; rr(g, x + 2.5, y + 2.5, w - 5, h - 5, 2); g.stroke();
+    return;
+  }
+  g.fillStyle = '#fff'; rr(g, x, y, w, h, 3); g.fill(); g.strokeStyle = '#7d7d7d'; g.lineWidth = 1; g.stroke();
+  const col = c.s === 1 || c.s === 2 ? '#d4261f' : '#111', R = ['', '', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'][c.r];
+  gText(g, R, x + w / 2, y + h * .32, Math.round(h * .34), col, 'center');
+  gText(g, '♠♥♦♣'[c.s], x + w / 2, y + h * .7, Math.round(h * .34), col, 'center');
+}
+const gRing = (g, x, y, w, h, col = '#2c97dc', r = 4) => { g.strokeStyle = col; g.lineWidth = 3; rr(g, x - 1.5, y - 1.5, w + 3, h + 3, r); g.stroke() };
+const gDot = (g, x, y, r, fill) => { g.fillStyle = fill; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill() };
+
+Object.assign(GAMES, {
+
+/* Reversi: Rad wählt unter den erlaubten Zügen, Mitte setzt den Stein. Du spielst Schwarz */
+reversi(W, H){
+  const cs = Math.floor(Math.min(W - 16, H - 52) / 8), ox = (W - cs * 8) / 2, oy = 28;
+  const D = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  const WT = [[100, -20, 10, 5, 5, 10, -20, 100], [-20, -50, -2, -2, -2, -2, -50, -20], [10, -2, 1, 1, 1, 1, -2, 10], [5, -2, 1, 0, 0, 1, -2, 5]];
+  const wt = (x, y) => WT[y < 4 ? y : 7 - y][x];
+  const inB = (x, y) => x >= 0 && x < 8 && y >= 0 && y < 8;
+  let b, moves = [], sel = 0, over = false, busy = false, msg = '', last = null;
+  function flips(bd, p, x, y){
+    if(bd[y][x]) return [];
+    const out = [];
+    for(const [dx, dy] of D){
+      const line = []; let i = x + dx, j = y + dy;
+      while(inB(i, j) && bd[j][i] === -p){ line.push([i, j]); i += dx; j += dy }
+      if(line.length && inB(i, j) && bd[j][i] === p) out.push(...line);
+    }
+    return out;
+  }
+  const legal = (bd, p) => { const m = []; for(let y = 0; y < 8; y++) for(let x = 0; x < 8; x++){ const f = flips(bd, p, x, y); if(f.length) m.push({x, y, f}) } return m };
+  const put = (bd, m, p) => { bd[m.y][m.x] = p; m.f.forEach(([i, j]) => bd[j][i] = p) };
+  const count = p => b.flat().filter(v => v === p).length;
+  function finish(){ over = true; busy = false; moves = []; const a = count(1), c = count(-1); msg = a > c ? 'Du gewinnst!' : a < c ? 'Computer gewinnt' : 'Unentschieden'; if(a > c) hiSet('reversi', a) }
+  function userTurn(){
+    moves = legal(b, 1); sel = 0; busy = false;
+    if(moves.length) return;
+    if(!legal(b, -1).length) return finish();
+    msg = 'Du musst passen'; aiTurn();
+  }
+  function aiTurn(){
+    busy = true;
+    setTimeout(() => {
+      if(over) return;
+      const ms = legal(b, -1);
+      if(!ms.length){ if(!legal(b, 1).length) return finish(); msg = 'Computer passt'; return userTurn() }
+      let best = null, bs = -1e9;
+      for(const m of ms){ const c = b.map(r => [...r]); put(c, m, -1); const s = wt(m.x, m.y) + m.f.length - 3 * legal(c, 1).length + Math.random() * 2; if(s > bs){ bs = s; best = m } }
+      put(b, best, -1); last = best; userTurn();
+    }, 550);
+  }
+  function reset(){ b = Array.from({length:8}, () => Array(8).fill(0)); b[3][3] = b[4][4] = -1; b[3][4] = b[4][3] = 1; over = false; msg = ''; last = null; userTurn() }
+  reset();
+  return {
+    update(){},
+    wheel(n){ if(moves.length) sel = (sel + n + moves.length) % moves.length },
+    center(){
+      if(over){ reset(); return }
+      if(busy || !moves.length) return;
+      const m = moves[sel]; put(b, m, 1); last = m; msg = ''; moves = []; aiTurn();
+    },
+    draw(g){
+      g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+      gHud(g, W, '● Du ' + count(1), busy ? 'Computer denkt…' : msg, '○ ' + count(-1));
+      g.fillStyle = '#2a8a45'; g.fillRect(ox, oy, cs * 8, cs * 8);
+      g.strokeStyle = '#155f2b'; g.lineWidth = 1;
+      for(let i = 0; i <= 8; i++){ g.beginPath(); g.moveTo(ox + i * cs, oy); g.lineTo(ox + i * cs, oy + cs * 8); g.moveTo(ox, oy + i * cs); g.lineTo(ox + cs * 8, oy + i * cs); g.stroke() }
+      for(let y = 0; y < 8; y++) for(let x = 0; x < 8; x++){
+        const v = b[y][x], cx = ox + x * cs + cs / 2, cy = oy + y * cs + cs / 2;
+        if(!v) continue;
+        gDot(g, cx + 1, cy + 1.5, cs * .4, 'rgba(0,0,0,.3)');
+        gDot(g, cx, cy, cs * .4, v === 1 ? '#151515' : '#f6f6f6');
+        if(v === -1){ g.strokeStyle = '#999'; g.lineWidth = 1; g.beginPath(); g.arc(cx, cy, cs * .4, 0, 7); g.stroke() }
+      }
+      if(last) gDot(g, ox + last.x * cs + cs / 2, oy + last.y * cs + cs / 2, 2.5, '#e8453c');
+      moves.forEach(m => gDot(g, ox + m.x * cs + cs / 2, oy + m.y * cs + cs / 2, 3, 'rgba(255,255,255,.45)'));
+      if(moves[sel] && !busy) gRing(g, ox + moves[sel].x * cs + 2, oy + moves[sel].y * cs + 2, cs - 4, cs - 4, '#37a7f0', 6);
+      if(over) gBanner(g, W, H, [msg, `${count(1)} : ${count(-1)}`, 'Mitte: neues Spiel']);
+    }
+  };
+},
+
+/* Sudoku: Rad wandert durch die freien Felder, Vor/Zurück springt eine Zeile, Mitte öffnet die Zahl, Rad ändert sie, Mitte bestätigt */
+sudoku(W, H){
+  const cs = Math.floor(Math.min(W - 16, H - 40) / 9), ox = (W - cs * 9) / 2, oy = 28;
+  let sol, given, val, cur, edit, won;
+  function ok(g, i, v){
+    const r = i / 9 | 0, c = i % 9;
+    for(let k = 0; k < 9; k++) if(g[r * 9 + k] === v || g[k * 9 + c] === v) return false;
+    const br = r - r % 3, bc = c - c % 3;
+    for(let y = 0; y < 3; y++) for(let x = 0; x < 3; x++) if(g[(br + y) * 9 + bc + x] === v) return false;
+    return true;
+  }
+  function fill(g){
+    const i = g.indexOf(0); if(i < 0) return true;
+    for(const v of shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9])) if(ok(g, i, v)){ g[i] = v; if(fill(g)) return true; g[i] = 0 }
+    return false;
+  }
+  function countSol(g, lim){
+    let best = -1, bc = null;
+    for(let i = 0; i < 81; i++) if(!g[i]){
+      const c = []; for(let v = 1; v <= 9; v++) if(ok(g, i, v)) c.push(v);
+      if(!c.length) return 0;
+      if(!bc || c.length < bc.length){ best = i; bc = c; if(c.length === 1) break }
+    }
+    if(best < 0) return 1;
+    let n = 0;
+    for(const v of bc){ g[best] = v; n += countSol(g, lim - n); if(n >= lim) break }
+    g[best] = 0; return n;
+  }
+  function newGame(){
+    sol = Array(81).fill(0); fill(sol);
+    const p = [...sol];
+    // Zahlen entfernen, solange die Lösung eindeutig bleibt (ca. 48 leere Felder)
+    for(const i of shuffle([...Array(81).keys()])){
+      const v = p[i]; p[i] = 0;
+      if(countSol([...p], 2) !== 1) p[i] = v;
+      if(p.filter(x => !x).length >= 48) break;
+    }
+    given = p.map(Boolean); val = [...p]; cur = given.indexOf(false); edit = false; won = false;
+  }
+  newGame();
+  const nextFree = (from, d) => { let i = from; for(let k = 0; k < 81; k++){ i = (i + d + 81) % 81; if(!given[i]) return i } return from };
+  return {
+    update(){},
+    wheel(n){
+      if(won) return;
+      if(edit) val[cur] = (val[cur] + n + 10) % 10;
+      else cur = nextFree(cur, n);
+    },
+    skip(d){
+      if(won || edit) return;
+      let i = cur + d * 9; i = (i + 81) % 81;
+      cur = given[i] ? nextFree(i, d) : i;
+    },
+    center(){
+      if(won){ newGame(); return }
+      edit = !edit;
+      if(!edit && val.every((v, i) => v === sol[i])){ won = true; hiSet('sudoku', 1) }
+    },
+    draw(g){
+      g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+      const left = val.filter(v => !v).length;
+      gHud(g, W, '', edit ? 'Rad: Zahl · Mitte: fertig' : '', left + ' leer');
+      const cx = cur % 9, cy = cur / 9 | 0;
+      for(let i = 0; i < 81; i++){
+        const x = ox + (i % 9) * cs, y = oy + (i / 9 | 0) * cs;
+        const same = (i % 9) === cx || (i / 9 | 0) === cy;
+        g.fillStyle = i === cur ? (edit ? '#fff2a8' : '#bfe3fb') : same ? '#f0f7fd' : '#fff';
+        g.fillRect(x, y, cs, cs);
+        if(val[i]){
+          const wrong = !given[i] && val[i] !== sol[i];
+          gText(g, String(val[i]), x + cs / 2, y + cs / 2 + 1, Math.round(cs * .58), given[i] ? '#111' : wrong ? '#d4261f' : '#1584D3', 'center', given[i] ? 700 : 600);
+        }
+      }
+      for(let i = 0; i <= 9; i++){
+        g.fillStyle = i % 3 ? '#c4c4c4' : '#333'; const w = i % 3 ? 1 : 2;
+        g.fillRect(ox + i * cs - w / 2, oy, w, cs * 9); g.fillRect(ox, oy + i * cs - w / 2, cs * 9, w);
+      }
+      if(won) gBanner(g, W, H, ['Gelöst!', 'Mitte: neues Sudoku']);
+    }
+  };
+},
+
+/* Mahjong (Solitär): gleiche freie Steine paarweise entfernen */
+mahjong(W, H){
+  const tw = 28, th = 36, LAY = [[0, 0, 12, 6], [2, 1, 8, 4], [4, 2, 4, 2]];
+  const ox = (W - 12 * tw) / 2 + 4, oy = Math.max(32, (H - 6 * th) / 2 + 6);
+  const SC = ['#2563c9', '#1f8a3a', '#c42a20'], MARK = ['●', '┃', '萬'];
+  const pos = []; LAY.forEach(([c0, r0, cn, rn], l) => { for(let r = 0; r < rn; r++) for(let c = 0; c < cn; c++) pos.push({l, c:c0 + c, r:r0 + r}) });
+  let tiles, sel = 0, picked = null, won = false, stuck = false;
+  const at = (ts, l, c, r) => ts.find(t => t.alive && t.l === l && t.c === c && t.r === r);
+  const isFree = (ts, t) => !at(ts, t.l + 1, t.c, t.r) && (!at(ts, t.l, t.c - 1, t.r) || !at(ts, t.l, t.c + 1, t.r));
+  // Lösbar mischen: Paare werden beim rückwärts Abbauen vergeben
+  function deal(){
+    for(;;){
+      const ts = pos.map(p => ({...p, alive:true, type:-1}));
+      const pt = shuffle([...Array(28).keys(), ...Array(28).keys()]);
+      let k = 0, ok = true;
+      while(ts.some(t => t.alive)){
+        const fr = ts.filter(t => t.alive && isFree(ts, t));
+        if(fr.length < 2){ ok = false; break }
+        const a = fr.splice(Math.floor(Math.random() * fr.length), 1)[0], b = fr[Math.floor(Math.random() * fr.length)];
+        a.type = b.type = pt[k++]; a.alive = b.alive = false;
+      }
+      if(ok){ ts.forEach(t => t.alive = true); return ts }
+    }
+  }
+  const free = () => tiles.filter(t => t.alive && isFree(tiles, t)).sort((a, b) => a.c - b.c || a.r - b.r || b.l - a.l);
+  function check(){
+    const f = free(); sel = clamp(sel, 0, Math.max(0, f.length - 1));
+    if(!tiles.some(t => t.alive)){ won = true; hiSet('mahjong', 1); return }
+    const seen = new Set(); stuck = !f.some(t => seen.has(t.type) || !seen.add(t.type));
+  }
+  function newGame(){ tiles = deal(); sel = 0; picked = null; won = false; stuck = false }
+  newGame();
+  const tx = t => ox + t.c * tw - t.l * 4, ty = t => oy + t.r * th - t.l * 4;
+  return {
+    update(){},
+    wheel(n){ const f = free(); if(f.length) sel = (sel + n + f.length) % f.length },
+    center(){
+      if(won){ newGame(); return }
+      if(stuck){ const al = tiles.filter(t => t.alive), ty2 = shuffle(al.map(t => t.type)); al.forEach((t, i) => t.type = ty2[i]); picked = null; check(); return }
+      const t = free()[sel]; if(!t) return;
+      if(!picked) picked = t;
+      else if(picked === t) picked = null;
+      else if(picked.type === t.type){ picked.alive = t.alive = false; picked = null; check() }
+      else picked = t;
+    },
+    draw(g){
+      g.fillStyle = '#2a7a4a'; g.fillRect(0, 0, W, H);
+      gHud(g, W, '', stuck ? 'Keine Paare – Mitte: mischen' : '', tiles.filter(t => t.alive).length + ' Steine');
+      const cur = free()[sel];
+      for(const t of [...tiles].filter(t => t.alive).sort((a, b) => a.l - b.l || a.r - b.r || b.c - a.c)){
+        const x = tx(t), y = ty(t);
+        g.fillStyle = '#8d7b5e'; rr(g, x + 3, y + 3, tw - 1, th - 1, 3); g.fill();
+        g.fillStyle = t === picked ? '#ffe98a' : '#fbf6e9'; rr(g, x, y, tw - 1, th - 1, 3); g.fill();
+        g.strokeStyle = '#9a8f7a'; g.lineWidth = 1; g.stroke();
+        if(t.type === 27) gText(g, '中', x + tw / 2 - .5, y + th / 2, 19, '#c42a20', 'center');
+        else {
+          const s = t.type / 9 | 0;
+          gText(g, String(t.type % 9 + 1), x + tw / 2 - .5, y + th / 2 - 5, 17, SC[s], 'center');
+          gText(g, MARK[s], x + tw / 2 - .5, y + th - 9, 9, SC[s], 'center');
+        }
+      }
+      if(cur) gRing(g, tx(cur), ty(cur), tw - 1, th - 1, '#37a7f0');
+      if(won) gBanner(g, W, H, ['Alle Steine weg!', 'Mitte: neues Spiel']);
+    }
+  };
+},
+
+/* Schach gegen den Computer: Rad wählt eine Figur, Mitte, Rad wählt das Feld, Mitte zieht. Du spielst Weiss */
+chess(W, H){
+  const cs = Math.floor(Math.min(W - 16, H - 46) / 8), ox = (W - cs * 8) / 2, oy = 28;
+  const KN = [-33, -31, -18, -14, 14, 18, 31, 33], KG = [-17, -16, -15, -1, 1, 15, 16, 17], BI = [-17, -15, 15, 17], RO = [-16, -1, 1, 16];
+  const VAL = {P:100, N:320, B:330, R:500, Q:900, K:0}, GL = {K:'♚', Q:'♛', R:'♜', B:'♝', N:'♞', P:'♟'};
+  const isW = p => !!p && p === p.toUpperCase();
+  const mine = (p, side) => !!p && (side === 'w' ? isW(p) : !isW(p));
+  const off = i => i & 0x88;
+  function init(){
+    const b = Array(128).fill(''), back = 'RNBQKBNR';
+    for(let c = 0; c < 8; c++){ b[c] = back[c].toLowerCase(); b[16 + c] = 'p'; b[96 + c] = 'P'; b[112 + c] = back[c] }
+    return {b, c:'KQkq', ep:-1};
+  }
+  function attacked(b, sq, by){
+    const pd = by === 'w' ? [15, 17] : [-15, -17];
+    for(const d of pd){ const j = sq + d; if(!off(j) && mine(b[j], by) && b[j].toUpperCase() === 'P') return true }
+    for(const d of KN){ const j = sq + d; if(!off(j) && mine(b[j], by) && b[j].toUpperCase() === 'N') return true }
+    for(const d of KG){ const j = sq + d; if(!off(j) && mine(b[j], by) && b[j].toUpperCase() === 'K') return true }
+    for(const [dirs, ts] of [[BI, 'BQ'], [RO, 'RQ']]) for(const d of dirs){
+      let j = sq + d;
+      while(!off(j)){ if(b[j]){ if(mine(b[j], by) && ts.includes(b[j].toUpperCase())) return true; break } j += d }
+    }
+    return false;
+  }
+  function pseudo(S, side){
+    const out = [], b = S.b, o = side === 'w' ? 'b' : 'w';
+    for(let i = 0; i < 128; i++){
+      if(off(i)){ i += 7; continue }
+      const p = b[i]; if(!mine(p, side)) continue;
+      const t = p.toUpperCase();
+      if(t === 'P'){
+        const d = side === 'w' ? -16 : 16, start = side === 'w' ? 6 : 1, lastR = side === 'w' ? 0 : 7, j = i + d;
+        if(!off(j) && !b[j]){ out.push({f:i, t:j, promo:(j >> 4) === lastR}); if((i >> 4) === start && !b[j + d]) out.push({f:i, t:j + d, dbl:true}) }
+        for(const e of [d - 1, d + 1]){ const k = i + e; if(off(k)) continue; if(mine(b[k], o)) out.push({f:i, t:k, promo:(k >> 4) === lastR}); else if(k === S.ep) out.push({f:i, t:k, ep:true}) }
+        continue;
+      }
+      const dirs = t === 'N' ? KN : t === 'B' ? BI : t === 'R' ? RO : KG, slide = 'BRQ'.includes(t);
+      for(const d of dirs){ let j = i + d; while(!off(j)){ if(mine(b[j], side)) break; out.push({f:i, t:j}); if(b[j] || !slide) break; j += d } }
+      if(t === 'K'){
+        const r = side === 'w' ? 112 : 0, K = side === 'w' ? 'K' : 'k', Q = side === 'w' ? 'Q' : 'q';
+        if(i === r + 4 && !attacked(b, i, o)){
+          if(S.c.includes(K) && !b[r + 5] && !b[r + 6] && !attacked(b, r + 5, o) && !attacked(b, r + 6, o)) out.push({f:i, t:r + 6, castle:'k'});
+          if(S.c.includes(Q) && !b[r + 3] && !b[r + 2] && !b[r + 1] && !attacked(b, r + 3, o) && !attacked(b, r + 2, o)) out.push({f:i, t:r + 2, castle:'q'});
+        }
+      }
+    }
+    return out;
+  }
+  function make(S, m){
+    const b = [...S.b], p = b[m.f], w = isW(p);
+    b[m.t] = m.promo ? (w ? 'Q' : 'q') : p; b[m.f] = '';
+    if(m.ep) b[m.t + (w ? 16 : -16)] = '';
+    if(m.castle){ const r = m.f & 0x70; if(m.castle === 'k'){ b[r + 5] = b[r + 7]; b[r + 7] = '' } else { b[r + 3] = b[r]; b[r] = '' } }
+    let c = S.c;
+    if(p === 'K') c = c.replace(/[KQ]/g, ''); if(p === 'k') c = c.replace(/[kq]/g, '');
+    for(const [sq, f] of [[119, 'K'], [112, 'Q'], [7, 'k'], [0, 'q']]) if(m.f === sq || m.t === sq) c = c.replace(f, '');
+    return {b, c, ep:m.dbl ? (m.f + m.t) / 2 : -1};
+  }
+  const kingSq = (b, side) => b.indexOf(side === 'w' ? 'K' : 'k');
+  const other = s => s === 'w' ? 'b' : 'w';
+  const legal = (S, side) => pseudo(S, side).filter(m => { const n = make(S, m); return !attacked(n.b, kingSq(n.b, side), other(side)) });
+  const inCheck = (S, side) => attacked(S.b, kingSq(S.b, side), other(side));
+  function evalW(b){
+    let s = 0;
+    for(let i = 0; i < 128; i++){
+      if(off(i)){ i += 7; continue }
+      const p = b[i]; if(!p) continue;
+      const t = p.toUpperCase(), r = i >> 4, c = i & 7, cen = 3.5 - Math.max(Math.abs(3.5 - r), Math.abs(3.5 - c));
+      let v = VAL[t];
+      if(t === 'N' || t === 'B') v += cen * 8;
+      if(t === 'P') v += (isW(p) ? 6 - r : r - 1) * 6 + (c > 1 && c < 6 ? cen * 4 : 0);
+      if(t === 'Q') v += cen * 2;
+      s += isW(p) ? v : -v;
+    }
+    return s;
+  }
+  const capV = (S, m) => (S.b[m.t] ? VAL[S.b[m.t].toUpperCase()] * 10 - VAL[S.b[m.f].toUpperCase()] / 10 : 0) + (m.promo ? 800 : 0);
+  function search(S, side, depth, a, bt, ply){
+    if(depth === 0) return (side === 'w' ? 1 : -1) * evalW(S.b);
+    const ms = legal(S, side);
+    if(!ms.length) return inCheck(S, side) ? -99999 + ply : 0;
+    ms.sort((x, y) => capV(S, y) - capV(S, x));
+    let best = -1e9;
+    for(const m of ms){
+      const v = -search(make(S, m), other(side), depth - 1, -bt, -a, ply + 1);
+      if(v > best) best = v; if(v > a) a = v; if(a >= bt) break;
+    }
+    return best;
+  }
+  let S, phase, pieces = [], opts = [], sel = 0, osel = 0, from = -1, last = null, msg = '', legalW = [];
+  function userTurn(){
+    legalW = legal(S, 'w');
+    if(!legalW.length){ phase = 'over'; msg = inCheck(S, 'w') ? 'Schachmatt – Computer gewinnt' : 'Patt – Remis'; return }
+    pieces = [...new Set(legalW.map(m => m.f))].sort((a, b) => a - b);
+    sel = clamp(sel, 0, pieces.length - 1);
+    phase = 'pick'; msg = inCheck(S, 'w') ? 'Schach!' : 'Du bist am Zug';
+  }
+  function aiTurn(){
+    phase = 'ai'; msg = 'Computer denkt…';
+    setTimeout(() => {
+      if(phase !== 'ai') return;
+      const ms = legal(S, 'b');
+      if(!ms.length){ phase = 'over'; msg = inCheck(S, 'b') ? 'Schachmatt – du gewinnst!' : 'Patt – Remis'; if(inCheck(S, 'b')) hiSet('chess', 1); return }
+      let best = ms[0], bv = -1e9;
+      ms.sort((x, y) => capV(S, y) - capV(S, x));
+      for(const m of ms){ const v = -search(make(S, m), 'w', 2, -1e9, -bv + 20, 1) + Math.random() * 12; if(v > bv){ bv = v; best = m } }
+      S = make(S, best); last = best; userTurn();
+    }, 80);
+  }
+  function reset(){ S = init(); last = null; sel = 0; userTurn() }
+  reset();
+  const sqXY = i => ({x:ox + (i & 7) * cs, y:oy + (i >> 4) * cs});
+  return {
+    update(){},
+    wheel(n){
+      if(phase === 'pick' && pieces.length) sel = (sel + n + pieces.length) % pieces.length;
+      else if(phase === 'dest') osel = (osel + n + opts.length) % opts.length;
+    },
+    center(){
+      if(phase === 'over'){ reset(); return }
+      if(phase === 'pick'){ from = pieces[sel]; opts = [...legalW.filter(m => m.f === from), null]; osel = 0; phase = 'dest'; return }
+      if(phase === 'dest'){
+        const m = opts[osel];
+        if(!m){ phase = 'pick'; return }
+        S = make(S, m); last = m; aiTurn();
+      }
+    },
+    draw(g){
+      g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+      gHud(g, W, '', msg, '');
+      for(let r = 0; r < 8; r++) for(let c = 0; c < 8; c++){
+        const i = r * 16 + c, {x, y} = sqXY(i);
+        g.fillStyle = (r + c) % 2 ? '#b58863' : '#f0d9b5'; g.fillRect(x, y, cs, cs);
+        if(last && (i === last.f || i === last.t)){ g.fillStyle = 'rgba(255,220,60,.42)'; g.fillRect(x, y, cs, cs) }
+        if(phase === 'dest' && i === from){ g.fillStyle = 'rgba(55,167,240,.35)'; g.fillRect(x, y, cs, cs) }
+        const p = S.b[i];
+        if(p){
+          g.font = `${Math.round(cs * .82)}px "Apple Symbols","Segoe UI Symbol","DejaVu Sans",serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+          const ch = GL[p.toUpperCase()] + '︎';
+          if(isW(p)){ g.lineWidth = 2.2; g.strokeStyle = '#222'; g.strokeText(ch, x + cs / 2, y + cs / 2 + 2); g.fillStyle = '#fff'; g.fillText(ch, x + cs / 2, y + cs / 2 + 2) }
+          else { g.fillStyle = '#151515'; g.fillText(ch, x + cs / 2, y + cs / 2 + 2) }
+        }
+      }
+      if(phase === 'dest') opts.forEach(m => { if(m){ const {x, y} = sqXY(m.t); gDot(g, x + cs / 2, y + cs / 2, S.b[m.t] ? cs * .42 : 5, S.b[m.t] ? 'rgba(232,69,60,.35)' : 'rgba(0,0,0,.28)') } });
+      const ring = phase === 'pick' ? pieces[sel] : phase === 'dest' ? (opts[osel]?.t ?? from) : null;
+      if(ring != null){ const {x, y} = sqXY(ring); gRing(g, x + 1.5, y + 1.5, cs - 3, cs - 3, phase === 'dest' && !opts[osel] ? '#f2a03d' : '#1584D3', 3) }
+      if(phase === 'dest') gText(g, opts[osel] ? '' : 'Mitte: andere Figur wählen', W / 2, oy + cs * 8 + 10, 12, '#6b6b6b', 'center');
+      if(phase === 'over') gBanner(g, W, H, [msg, 'Mitte: neues Spiel']);
+    }
+  };
+},
+
+/* Backgammon: Mitte würfelt, Rad wählt einen erlaubten Zug, Mitte zieht. Du bist Weiss und ziehst nach rechts unten nach Hause */
+backgammon(W, H){
+  const clone = s => ({p:[...s.p], bar:[...s.bar], off:[...s.off]});
+  function init(){ const p = Array(24).fill(0); p[23] = 2; p[12] = 5; p[7] = 3; p[5] = 5; p[0] = -2; p[11] = -5; p[16] = -3; p[18] = -5; return {p, bar:[0, 0], off:[0, 0]} }
+  // Seite 0 = du (positive Zahlen, ziehst von 23 nach 0), Seite 1 = Computer
+  const own = (s, sd, i) => sd ? s.p[i] < 0 : s.p[i] > 0;
+  const blocked = (s, sd, i) => sd ? s.p[i] > 1 : s.p[i] < -1;
+  function allHome(s, sd){ if(s.bar[sd]) return false; for(let i = 0; i < 24; i++) if(own(s, sd, i) && (sd ? i < 18 : i > 5)) return false; return true }
+  function single(s, sd, d){
+    const out = [];
+    if(s.bar[sd]){ const t = sd ? d - 1 : 24 - d; if(!blocked(s, sd, t)) out.push({f:-1, t, d}); return out }
+    const home = allHome(s, sd);
+    for(let i = 0; i < 24; i++){
+      if(!own(s, sd, i)) continue;
+      const t = sd ? i + d : i - d;
+      if(t >= 0 && t < 24){ if(!blocked(s, sd, t)) out.push({f:i, t, d}) }
+      else if(home){
+        const dist = sd ? 24 - i : i + 1;
+        if(dist === d) out.push({f:i, t:'off', d});
+        else if(dist < d){ let further = false; for(let j = 0; j < 24; j++) if(own(s, sd, j) && (sd ? j < i : j > i)) further = true; if(!further) out.push({f:i, t:'off', d}) }
+      }
+    }
+    return out;
+  }
+  function apply(s, sd, m){
+    const n = clone(s), sg = sd ? -1 : 1;
+    if(m.f === -1) n.bar[sd]--; else n.p[m.f] -= sg;
+    if(m.t === 'off') n.off[sd]++;
+    else { if(n.p[m.t] === -sg){ n.p[m.t] = 0; n.bar[1 - sd]++ } n.p[m.t] += sg }
+    return n;
+  }
+  function sequences(s, sd, ds){
+    const res = [];
+    const rec = (s, rem, mv) => {
+      let any = false; const tried = new Set();
+      for(let k = 0; k < rem.length; k++){
+        const d = rem[k]; if(tried.has(d)) continue; tried.add(d);
+        for(const m of single(s, sd, d)){ any = true; rec(apply(s, sd, m), rem.filter((_, j) => j !== k), [...mv, m]) }
+      }
+      if(!any) res.push({moves:mv, s});
+    };
+    rec(s, ds, []);
+    const max = Math.max(...res.map(r => r.moves.length));
+    if(!max) return [];
+    let out = res.filter(r => r.moves.length === max);
+    // Kann nur ein Würfel gesetzt werden, muss es der höhere sein
+    if(max === 1 && ds.length === 2 && ds[0] !== ds[1]){ const hi = Math.max(...ds); if(out.some(r => r.moves[0].d === hi)) out = out.filter(r => r.moves[0].d === hi) }
+    return out;
+  }
+  const key = m => m.f + '>' + m.t;
+  const roll = () => { const a = 1 + Math.floor(Math.random() * 6), b = 1 + Math.floor(Math.random() * 6); return a === b ? [a, a, a, a] : [a, b] };
+  function evalAI(s){
+    let pipY = s.bar[0] * 25, pipA = s.bar[1] * 25, blots = 0, made = 0;
+    for(let i = 0; i < 24; i++){
+      if(s.p[i] > 0) pipY += s.p[i] * (i + 1);
+      if(s.p[i] < 0){ pipA += -s.p[i] * (24 - i); if(s.p[i] === -1) blots += i < 18 ? 1 : .5; if(s.p[i] <= -2) made++ }
+    }
+    return pipY - pipA - blots * 6 + made * 3 + s.off[1] * 4 + s.bar[0] * 10;
+  }
+  let st, dice = [], used = [], seqs = [], played = [], opts = [], sel = 0, phase, msg, queue = [], wait = 0;
+  function newGame(){ st = init(); phase = 'roll'; msg = 'Mitte: würfeln'; dice = []; used = [] }
+  newGame();
+  function nextOpts(){
+    const k = played.length, rem = seqs.filter(q => played.every((m, i) => key(q.moves[i]) === key(m)));
+    if(!rem.length || k >= rem[0].moves.length){ aiTurn(); return }
+    const seen = new Map(); rem.forEach(q => seen.set(key(q.moves[k]), q.moves[k]));
+    opts = [...seen.values()].sort((a, b) => b.f - a.f || (a.t === 'off' ? -1 : b.t === 'off' ? 1 : b.t - a.t));
+    if(opts.some(m => m.f === -1)) opts.sort((a, b) => a.f - b.f);
+    sel = 0; phase = 'move'; msg = '';
+  }
+  function win(sd){ phase = 'over'; msg = sd ? 'Computer gewinnt' : 'Du gewinnst!'; if(!sd) hiSet('backgammon', 1) }
+  function aiTurn(){
+    phase = 'ai'; dice = roll(); used = [];
+    const sq = sequences(st, 1, dice);
+    if(!sq.length){ msg = 'Computer kann nicht ziehen'; queue = []; wait = 1.2; return }
+    let best = sq[0], bv = -1e9;
+    for(const q of sq){ const v = evalAI(q.s) + Math.random() * .5; if(v > bv){ bv = v; best = q } }
+    queue = [...best.moves]; msg = 'Computer zieht'; wait = .7;
+  }
+  // Positionen auf dem Brett
+  const bx = 4, by = 26, trayW = 26, bw = W - 8 - trayW, bh = H - by - 4, barW = 16, tw = (bw - barW) / 12;
+  const cr = Math.min(tw / 2 - 1, bh / 22);
+  const colOf = i => i >= 12 ? i - 12 : 11 - i;
+  const pX = i => bx + colOf(i) * tw + (colOf(i) >= 6 ? barW : 0) + tw / 2;
+  const slotY = (i, k) => i >= 12 ? by + cr + 2 + k * cr * 2 : by + bh - cr - 2 - k * cr * 2;
+  const barX = bx + 6 * tw + barW / 2;
+  function fromXY(sd, f){
+    if(f === -1) return {x:barX, y:sd ? by + bh / 2 - cr * 1.5 : by + bh / 2 + cr * 1.5};
+    const n = Math.abs(st.p[f]); return {x:pX(f), y:slotY(f, Math.min(n - 1, 4))};
+  }
+  function toXY(m){
+    if(m.t === 'off') return {x:bx + bw + trayW / 2, y:by + bh - 20};
+    const n = st.p[m.t] < 0 ? 0 : st.p[m.t]; return {x:pX(m.t), y:slotY(m.t, Math.min(n, 4))};
+  }
+  function drawDie(g, v, x, y, s, dim){
+    g.fillStyle = dim ? 'rgba(255,255,255,.45)' : '#fff'; rr(g, x, y, s, s, 4); g.fill(); g.strokeStyle = '#555'; g.lineWidth = 1; g.stroke();
+    const P = {1:[[.5, .5]], 2:[[.27, .27], [.73, .73]], 3:[[.27, .27], [.5, .5], [.73, .73]], 4:[[.27, .27], [.73, .27], [.27, .73], [.73, .73]], 5:[[.27, .27], [.73, .27], [.5, .5], [.27, .73], [.73, .73]], 6:[[.27, .25], [.73, .25], [.27, .5], [.73, .5], [.27, .75], [.73, .75]]}[v];
+    P.forEach(([a, b]) => gDot(g, x + a * s, y + b * s, s * .09, '#111'));
+  }
+  return {
+    update(dt){
+      if(phase !== 'ai') return;
+      wait -= dt; if(wait > 0) return;
+      if(!queue.length){ phase = 'roll'; msg = 'Mitte: würfeln'; dice = []; return }
+      const m = queue.shift(); st = apply(st, 1, m); used.push(m.d); wait = .55;
+      if(st.off[1] === 15) win(1);
+    },
+    wheel(n){ if(phase === 'move') sel = (sel + n + opts.length) % opts.length },
+    center(){
+      if(phase === 'over'){ newGame(); return }
+      if(phase === 'roll'){
+        dice = roll(); used = []; seqs = sequences(st, 0, dice); played = [];
+        if(!seqs.length){ msg = 'Kein Zug möglich – Mitte'; phase = 'pass'; return }
+        nextOpts(); return;
+      }
+      if(phase === 'pass'){ aiTurn(); return }
+      if(phase === 'move'){
+        const m = opts[sel]; st = apply(st, 0, m); played.push(m); used.push(m.d);
+        if(st.off[0] === 15){ win(0); return }
+        nextOpts();
+      }
+    },
+    draw(g){
+      g.fillStyle = '#6b4a2b'; g.fillRect(0, 0, W, H);
+      gHud(g, W, '', msg, `Raus ${st.off[0]}:${st.off[1]}`);
+      g.fillStyle = '#2f6f45'; g.fillRect(bx, by, bw, bh);
+      g.fillStyle = '#5a3d22'; g.fillRect(bx + 6 * tw, by, barW, bh);
+      g.fillStyle = '#4a321c'; g.fillRect(bx + bw + 2, by, trayW - 2, bh);
+      for(let i = 0; i < 24; i++){
+        const x = pX(i), top = i >= 12;
+        g.fillStyle = (i % 2) ? '#a8432f' : '#e2cfa4';
+        g.beginPath(); g.moveTo(x - tw / 2 + 1, top ? by : by + bh); g.lineTo(x + tw / 2 - 1, top ? by : by + bh); g.lineTo(x, top ? by + bh * .42 : by + bh * .58); g.closePath(); g.fill();
+        const n = Math.abs(st.p[i]), col = st.p[i] > 0 ? '#f4f1ea' : '#262626';
+        for(let k = 0; k < Math.min(n, 5); k++){ gDot(g, x, slotY(i, k), cr, col); g.strokeStyle = st.p[i] > 0 ? '#777' : '#000'; g.lineWidth = 1; g.beginPath(); g.arc(x, slotY(i, k), cr, 0, 7); g.stroke() }
+        if(n > 5) gText(g, String(n), x, slotY(i, 4), 11, st.p[i] > 0 ? '#000' : '#fff', 'center');
+      }
+      [[1, '#262626', -1], [0, '#f4f1ea', 1]].forEach(([sd, col, dir]) => {
+        if(!st.bar[sd]) return;
+        const y = by + bh / 2 + dir * cr * 1.5;
+        gDot(g, barX, y, cr, col); gText(g, String(st.bar[sd]), barX, y, 10, sd ? '#fff' : '#000', 'center');
+      });
+      gText(g, String(st.off[1]), bx + bw + trayW / 2 + 1, by + 14, 13, '#bbb', 'center');
+      gText(g, String(st.off[0]), bx + bw + trayW / 2 + 1, by + bh - 14, 13, '#fff', 'center');
+      // Würfel in der rechten Hälfte
+      const ds = 22, dx0 = bx + 6 * tw + barW + (6 * tw - dice.length * (ds + 6)) / 2, dy0 = by + bh / 2 - ds / 2;
+      const left = [...used];
+      dice.forEach((v, k) => { const i = left.indexOf(v), u = i >= 0; if(u) left.splice(i, 1); drawDie(g, v, dx0 + k * (ds + 6), dy0, ds, u) });
+      if(phase === 'move' && opts[sel]){
+        const m = opts[sel], a = fromXY(0, m.f), b = toXY(m);
+        g.strokeStyle = '#f2c62f'; g.lineWidth = 3; g.beginPath(); g.arc(a.x, a.y, cr + 2, 0, 7); g.stroke();
+        g.strokeStyle = '#37a7f0'; g.beginPath(); g.arc(b.x, b.y, cr + 2, 0, 7); g.stroke();
+      }
+      if(phase === 'over') gBanner(g, W, H, [msg, 'Mitte: neues Spiel']);
+    }
+  };
+},
+
+/* Chinese Checkers (Sternhalma) gegen den Computer: alle 10 Kugeln ins gegenüberliegende Dreieck bringen */
+halma(W, H){
+  const cells = [], map = new Map(), K = (x, z) => x + ',' + z;
+  for(let x = -8; x <= 8; x++) for(let z = -8; z <= 8; z++){
+    const y = -x - z; if(Math.abs(y) > 8) continue;
+    if((x <= 4 && y <= 4 && z <= 4) || (x >= -4 && y >= -4 && z >= -4)){ const c = {x, z}; cells.push(c); map.set(K(x, z), c) }
+  }
+  const DIR = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]];
+  const s = Math.min(17, (H - 34) / 26), cx = W / 2, cy = 26 + (H - 26) / 2;
+  const px = c => cx + s * Math.sqrt(3) * (c.x + c.z / 2), py = c => cy + s * 1.5 * c.z;
+  const goalOf = pl => pl === 1 ? c => c.z < -4 : c => c.z > 4;
+  let occ, phase, pieces = [], opts = [], sel = 0, osel = 0, from = null, last = null, msg = '';
+  const at = c => occ.get(K(c.x, c.z)) || 0;
+  function dests(f){
+    occ.delete(K(f.x, f.z));
+    const out = [];
+    for(const [dx, dz] of DIR){ const n = map.get(K(f.x + dx, f.z + dz)); if(n && !at(n)) out.push(n) }
+    const seen = new Set([K(f.x, f.z)]), q = [f];
+    while(q.length){
+      const c = q.shift();
+      for(const [dx, dz] of DIR){
+        const o = map.get(K(c.x + dx, c.z + dz)), t = map.get(K(c.x + 2 * dx, c.z + 2 * dz));
+        if(o && t && at(o) && !at(t) && !seen.has(K(t.x, t.z))){ seen.add(K(t.x, t.z)); q.push(t); out.push(t) }
+      }
+    }
+    occ.set(K(f.x, f.z), at(f) || pieceOwner);
+    return out;
+  }
+  let pieceOwner = 0;
+  const destsOf = (f, pl) => { pieceOwner = pl; return dests(f) };
+  const mineCells = pl => cells.filter(c => at(c) === pl);
+  const done = pl => mineCells(pl).every(goalOf(pl));
+  function move(f, t, pl){ occ.delete(K(f.x, f.z)); occ.set(K(t.x, t.z), pl); last = {f, t} }
+  function userTurn(){
+    pieces = mineCells(1).filter(c => destsOf(c, 1).length).sort((a, b) => py(a) - py(b) || px(a) - px(b));
+    sel = clamp(sel, 0, Math.max(0, pieces.length - 1)); phase = 'pick'; msg = 'Du bist am Zug';
+  }
+  function aiTurn(){
+    phase = 'ai'; msg = 'Computer zieht…';
+    setTimeout(() => {
+      if(phase !== 'ai') return;
+      const goal = goalOf(2); let best = null, bv = -1e9;
+      for(const f of mineCells(2)) for(const t of destsOf(f, 2)){
+        let v = (t.z - f.z) * 10 - f.z * .6 + Math.random() * 2;
+        if(goal(f) && !goal(t)) v -= 60;
+        if(goal(t) && !goal(f)) v += 8;
+        if(v > bv){ bv = v; best = {f, t} }
+      }
+      if(best) move(best.f, best.t, 2);
+      if(done(2)){ phase = 'over'; msg = 'Computer gewinnt'; return }
+      userTurn();
+    }, 450);
+  }
+  function reset(){ occ = new Map(); cells.forEach(c => { if(c.z > 4) occ.set(K(c.x, c.z), 1); else if(c.z < -4) occ.set(K(c.x, c.z), 2) }); last = null; sel = 0; userTurn() }
+  reset();
+  return {
+    update(){},
+    wheel(n){
+      if(phase === 'pick' && pieces.length) sel = (sel + n + pieces.length) % pieces.length;
+      else if(phase === 'dest') osel = (osel + n + opts.length) % opts.length;
+    },
+    center(){
+      if(phase === 'over'){ reset(); return }
+      if(phase === 'pick' && pieces[sel]){
+        from = pieces[sel];
+        opts = [...destsOf(from, 1).sort((a, b) => py(a) - py(b) || px(a) - px(b)), null]; osel = 0; phase = 'dest'; return;
+      }
+      if(phase === 'dest'){
+        const t = opts[osel];
+        if(!t){ phase = 'pick'; return }
+        move(from, t, 1);
+        if(done(1)){ phase = 'over'; msg = 'Du gewinnst!'; hiSet('halma', 1); return }
+        aiTurn();
+      }
+    },
+    draw(g){
+      g.fillStyle = '#f3ead8'; g.fillRect(0, 0, W, H);
+      gHud(g, W, '', msg, '');
+      for(const c of cells){
+        const x = px(c), y = py(c), o = at(c);
+        gDot(g, x, y, s * .42, c.z > 4 ? '#cfe3f5' : c.z < -4 ? '#f5d3cf' : '#d9cdb4');
+        if(o){ gDot(g, x, y + 1, s * .45, 'rgba(0,0,0,.25)'); gDot(g, x, y, s * .45, o === 1 ? '#2e93dd' : '#e8453c'); gDot(g, x - s * .14, y - s * .14, s * .13, 'rgba(255,255,255,.55)') }
+      }
+      if(last){ g.strokeStyle = 'rgba(0,0,0,.25)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(px(last.f), py(last.f)); g.lineTo(px(last.t), py(last.t)); g.stroke() }
+      const ringAt = (c, col) => { g.strokeStyle = col; g.lineWidth = 2.5; g.beginPath(); g.arc(px(c), py(c), s * .62, 0, 7); g.stroke() };
+      if(phase === 'pick' && pieces[sel]) ringAt(pieces[sel], '#1584D3');
+      if(phase === 'dest'){
+        opts.forEach(t => t && gDot(g, px(t), py(t), s * .2, 'rgba(21,132,211,.55)'));
+        ringAt(from, '#f2c62f');
+        if(opts[osel]) ringAt(opts[osel], '#1584D3');
+        else gText(g, 'Mitte: andere Kugel wählen', W / 2, H - 12, 12, '#6b6b6b', 'center');
+      }
+      if(phase === 'over') gBanner(g, W, H, [msg, 'Mitte: neues Spiel']);
+    }
+  };
+},
+
+/* Texas Hold'em: du gegen drei Computer, Blinds 10/20, Rad wählt die Aktion, Mitte bestätigt */
+holdem(W, H){
+  const NAMES = ['Du', 'Anna', 'Ben', 'Carla'], SB = 10, BB = 20;
+  const CAT = ['Höchste Karte', 'Paar', 'Zwei Paare', 'Drilling', 'Strasse', 'Flush', 'Full House', 'Vierling', 'Straight Flush'];
+  let PL, deck, board, cur, curBet, minRaise, raises, dealer = 0, stage, phase, opts = [], sel = 0, msg = '', log = '', wait = 0, showdown = false, scores = null;
+  const fresh = () => NAMES.map(n => ({name:n, chips:1000, cards:[], bet:0, total:0, folded:false, allin:false, acted:false, out:false}));
+  function eval5(c){
+    const r = c.map(x => x.r).sort((a, b) => b - a), fl = c.every(x => x.s === c[0].s);
+    let st = 0; if(new Set(r).size === 5){ if(r[0] - r[4] === 4) st = r[0]; else if(r[0] === 14 && r[1] === 5) st = 5 }
+    const cnt = {}; r.forEach(v => cnt[v] = (cnt[v] || 0) + 1);
+    const gr = Object.entries(cnt).map(([v, n]) => [n, +v]).sort((a, b) => b[0] - a[0] || b[1] - a[1]);
+    const cat = st && fl ? 8 : gr[0][0] === 4 ? 7 : gr[0][0] === 3 && gr[1][0] === 2 ? 6 : fl ? 5 : st ? 4 : gr[0][0] === 3 ? 3 : gr[0][0] === 2 && gr[1][0] === 2 ? 2 : gr[0][0] === 2 ? 1 : 0;
+    const ks = cat === 8 || cat === 4 ? [st] : cat === 5 || cat === 0 ? r : gr.map(x => x[1]);
+    let v = cat; for(let i = 0; i < 5; i++) v = v * 15 + (ks[i] || 0);
+    return v;
+  }
+  function best(c){ let b = 0; for(let i = 0; i < c.length; i++) for(let j = i + 1; j < c.length; j++){ const v = eval5(c.filter((_, k) => k !== i && k !== j)); if(v > b) b = v } return b }
+  const catOf = v => Math.floor(v / 15 ** 5);
+  const newDeck = () => shuffle(Array.from({length:52}, (_, i) => ({r:i % 13 + 2, s:i / 13 | 0})));
+  function winProb(p, opp){
+    if(!opp) return 1;
+    const known = [...p.cards, ...board], rest = newDeck().filter(c => !known.some(k => k.r === c.r && k.s === c.s));
+    let w = 0; const N = 110;
+    for(let n = 0; n < N; n++){
+      const d = shuffle(rest), bd = [...board]; let k = 0;
+      const hands = Array.from({length:opp}, () => [d[k++], d[k++]]);
+      while(bd.length < 5) bd.push(d[k++]);
+      const me = best([...p.cards, ...bd]), them = Math.max(...hands.map(h => best([...h, ...bd])));
+      w += me > them ? 1 : me === them ? .5 : 0;
+    }
+    return w / N;
+  }
+  const nextSeat = i => { let j = i; for(let k = 0; k < 4; k++){ j = (j + 1) % 4; if(!PL[j].out) return j } return i };
+  const live = () => PL.filter(p => !p.folded);
+  const canAct = p => !p.folded && !p.allin && !p.out;
+  const potSum = () => PL.reduce((s, p) => s + p.total, 0);
+  function post(i, a){ const p = PL[i]; a = Math.min(a, p.chips); p.chips -= a; p.bet += a; p.total += a; if(!p.chips) p.allin = true }
+  function newHand(){
+    PL.forEach(p => { if(!p.chips) p.out = true });
+    if(PL[0].out){ phase = 'gameover'; msg = 'Keine Chips mehr'; return }
+    if(PL.filter(p => !p.out).length === 1){ phase = 'gameover'; msg = 'Du hast alle geschlagen!'; hiSet('holdem', PL[0].chips); return }
+    deck = newDeck(); board = []; showdown = false; scores = null; log = '';
+    PL.forEach(p => { p.cards = p.out ? [] : [deck.pop(), deck.pop()]; p.bet = 0; p.total = 0; p.folded = p.out; p.allin = false; p.acted = false });
+    dealer = nextSeat(dealer);
+    const two = PL.filter(p => !p.out).length === 2, sb = two ? dealer : nextSeat(dealer), bb = nextSeat(sb);
+    post(sb, SB); post(bb, BB); curBet = BB; minRaise = BB; raises = 0; stage = 0; cur = nextSeat(bb);
+    startTurn();
+  }
+  function roundDone(){
+    if(live().length <= 1) return true;
+    const act = PL.filter(canAct);
+    if(act.length <= 1 && act.every(p => p.bet >= curBet)) return true;
+    return act.every(p => p.acted && p.bet === curBet);
+  }
+  function startTurn(){
+    if(roundDone()) return endRound();
+    while(!canAct(PL[cur])) cur = (cur + 1) % 4;
+    if(cur === 0){ phase = 'you'; buildOpts() } else { phase = 'bot'; wait = .8 }
+  }
+  function act(i, type, amt){
+    const p = PL[i], toCall = curBet - p.bet;
+    if(type === 'fold'){ p.folded = true; log = p.name + ' steigt aus' }
+    else if(type === 'call'){ post(i, toCall); log = toCall ? (p.allin ? `${p.name}: All-in` : `${p.name} geht mit`) : `${p.name} checkt` }
+    else {
+      post(i, Math.min(amt - p.bet, p.chips));
+      if(p.bet > curBet){ minRaise = Math.max(minRaise, p.bet - curBet); curBet = p.bet; raises++; PL.forEach(q => { if(q !== p) q.acted = false }) }
+      log = p.allin ? `${p.name}: All-in ${p.bet}` : `${p.name} erhöht auf ${p.bet}`;
+    }
+    p.acted = true; cur = (i + 1) % 4; startTurn();
+  }
+  function endRound(){
+    PL.forEach(p => { p.bet = 0; p.acted = false }); curBet = 0; minRaise = BB; raises = 0;
+    if(live().length === 1){ const w = live()[0]; w.chips += potSum(); msg = `${w.name} gewinnt ${potSum()}`; PL.forEach(p => p.total = 0); phase = 'end'; return }
+    stage++;
+    if(stage === 1) board.push(deck.pop(), deck.pop(), deck.pop());
+    else if(stage <= 3) board.push(deck.pop());
+    else return pay();
+    cur = nextSeat(dealer); startTurn();
+  }
+  function pay(){
+    showdown = true;
+    const con = live(); scores = new Map(con.map(p => [p, best([...p.cards, ...board])]));
+    const won = new Map(), levels = [...new Set(PL.map(p => p.total).filter(v => v > 0))].sort((a, b) => a - b);
+    let prev = 0;
+    for(const L of levels){
+      const slice = PL.reduce((s, p) => s + Math.max(0, Math.min(p.total, L) - prev), 0);
+      let el = con.filter(p => p.total >= L); if(!el.length) el = con;
+      const top = Math.max(...el.map(p => scores.get(p))), ws = el.filter(p => scores.get(p) === top), share = Math.floor(slice / ws.length);
+      ws.forEach((w, k) => { const a = share + (k ? 0 : slice - share * ws.length); w.chips += a; won.set(w, (won.get(w) || 0) + a) });
+      prev = L;
+    }
+    PL.forEach(p => p.total = 0);
+    msg = [...won].map(([p, a]) => `${p.name} +${a} (${CAT[catOf(scores.get(p))]})`).join(' · ');
+    phase = 'end';
+  }
+  function buildOpts(){
+    const p = PL[0], toCall = curBet - p.bet, all = p.bet + p.chips;
+    opts = [];
+    if(toCall > 0) opts.push({t:'Fold', a:'fold'});
+    opts.push({t:toCall ? `Call ${Math.min(toCall, p.chips)}` : 'Check', a:'call'});
+    if(p.chips > toCall){
+      const mn = curBet + minRaise, pot = curBet + potSum() + toCall;
+      if(all > mn) opts.push({t:`Raise ${mn}`, a:'raise', v:mn});
+      if(pot > mn && all > pot) opts.push({t:`Pot ${pot}`, a:'raise', v:pot});
+      opts.push({t:'All-in', a:'raise', v:all});
+    }
+    sel = opts.findIndex(o => o.a === 'call');
+  }
+  function botAct(i){
+    const p = PL[i], toCall = curBet - p.bet, pot = potSum(), eq = winProb(p, live().length - 1), odds = toCall / (pot + toCall || 1), r = Math.random();
+    if(raises < 3 && p.bet + p.chips > curBet && (eq > .62 && r < .65 || r < .04)){
+      const target = Math.max(curBet + minRaise, Math.round((curBet + pot * .7) / 10) * 10);
+      return act(i, 'raise', Math.min(target, p.bet + p.chips));
+    }
+    if(!toCall) return act(i, 'call');
+    if(eq > odds + .05 || (toCall <= BB && eq > .22)) return act(i, 'call');
+    act(i, 'fold');
+  }
+  function reset(){ PL = fresh(); dealer = Math.floor(Math.random() * 4); newHand() }
+  reset();
+  const seat = [[W / 2, H - 92], [48, (H - 40) / 2 + 6], [W / 2, 40], [W - 48, (H - 40) / 2 + 6]];
+  return {
+    update(dt){ if(phase === 'bot'){ wait -= dt; if(wait <= 0) botAct(cur) } },
+    wheel(n){ if(phase === 'you') sel = (sel + n + opts.length) % opts.length },
+    center(){
+      if(phase === 'gameover'){ reset(); return }
+      if(phase === 'end'){ msg = ''; newHand(); return }
+      if(phase === 'you'){ const o = opts[sel]; act(0, o.a, o.v) }
+    },
+    draw(g){
+      g.fillStyle = '#123d22'; g.fillRect(0, 0, W, H);
+      g.fillStyle = '#1f6b3a'; g.beginPath(); g.ellipse(W / 2, (H - 30) / 2 + 12, W / 2 - 6, (H - 60) / 2, 0, 0, 7); g.fill();
+      g.strokeStyle = '#0d2e18'; g.lineWidth = 3; g.stroke();
+      PL.forEach((p, i) => {
+        if(p.out) return;
+        const [x, y] = seat[i], you = i === 0, cw = you ? 34 : 22, chh = you ? 48 : 31;
+        const showCards = you || (showdown && !p.folded);
+        p.cards.forEach((c, k) => {
+          const cx0 = x - cw - 1 + k * (cw + 2), cy0 = you ? y - 2 : y - chh - 8;
+          g.globalAlpha = p.folded ? .35 : 1; gCard(g, c, cx0, cy0, cw, chh, !showCards); g.globalAlpha = 1;
+        });
+        const ly = you ? y + chh + 6 : y + 2;
+        gText(g, `${p.name} ${p.chips}`, x, ly, 12, cur === i && (phase === 'bot' || phase === 'you') ? '#f2c62f' : '#fff', 'center');
+        if(p.bet) gText(g, String(p.bet), x, you ? y - 12 : ly + 14, 11, '#ffe98a', 'center');
+        if(i === dealer){ gDot(g, x + (you ? 46 : 30), you ? y + 10 : y - chh / 2 - 8, 7, '#fff'); gText(g, 'D', x + (you ? 46 : 30), you ? y + 10 : y - chh / 2 - 8, 9, '#000', 'center') }
+        if(showdown && scores?.has(p)) gText(g, CAT[catOf(scores.get(p))], x, you ? y - 26 : ly + 26, 10, '#cfe8d6', 'center');
+      });
+      const bw = 34, bh = 48, bx0 = W / 2 - (5 * bw + 4 * 4) / 2, by0 = (H - 30) / 2 - 14;
+      for(let k = 0; k < 5; k++){
+        if(board[k]) gCard(g, board[k], bx0 + k * (bw + 4), by0, bw, bh);
+        else { g.strokeStyle = 'rgba(255,255,255,.25)'; g.lineWidth = 1; rr(g, bx0 + k * (bw + 4), by0, bw, bh, 3); g.stroke() }
+      }
+      gText(g, 'Pot ' + (potSum() + PL.reduce((s, p) => s + 0, 0)), W / 2, by0 + bh + 12, 12, '#fff', 'center');
+      g.font = `600 11px ${GFONT}`;
+      gText(g, fitText(g, msg || log, W - 16), W / 2, by0 - 12, 11, '#ffe98a', 'center', 600);
+      if(phase === 'you'){
+        const n = opts.length, ow = (W - 12) / n;
+        opts.forEach((o, k) => {
+          const x = 6 + k * ow;
+          if(k === sel){ const gr = g.createLinearGradient(0, H - 26, 0, H - 4); gr.addColorStop(0, '#3EABE3'); gr.addColorStop(1, '#1584D3'); g.fillStyle = gr }
+          else g.fillStyle = 'rgba(255,255,255,.15)';
+          rr(g, x + 2, H - 26, ow - 4, 22, 5); g.fill();
+          gText(g, o.t, x + ow / 2, H - 15, 12, '#fff', 'center');
+        });
+      } else if(phase === 'end') gText(g, 'Mitte: nächste Hand', W / 2, H - 14, 12, '#cfe8d6', 'center');
+      if(phase === 'gameover') gBanner(g, W, H, [msg, 'Mitte: neues Spiel']);
+    }
+  };
+},
+
+/* Naval Battle (Schiffe versenken): Rad wandert über das gegnerische Feld, Vor/Zurück springt eine Zeile, Mitte feuert */
+naval(W, H){
+  const N = 10, SH = [5, 4, 3, 3, 2], cs = Math.floor(Math.min((W - 30) / 20, (H - 74) / 10));
+  const gx = [(W / 2 - cs * N) / 2, W / 2 + (W / 2 - cs * N) / 2], gy = 46;
+  function place(){
+    const g = Array(100).fill(0), ships = [];
+    for(const L of SH) for(;;){
+      const h = Math.random() < .5, x = Math.floor(Math.random() * (h ? N - L + 1 : N)), y = Math.floor(Math.random() * (h ? N : N - L + 1));
+      const c = Array.from({length:L}, (_, k) => (y + (h ? 0 : k)) * N + x + (h ? k : 0));
+      if(c.every(i => !g[i])){ ships.push(c); c.forEach(i => g[i] = ships.length); break }
+    }
+    return {g, ships};
+  }
+  let me, ai, shotMe, shotAi, cur, turn, msg, over, tq, wait = 0;
+  const sunk = (f, sh, id) => f.ships[id - 1].every(c => sh[c] === 2);
+  const allSunk = (f, sh) => f.ships.every(s => s.every(c => sh[c] === 2));
+  function reset(){ me = place(); ai = place(); shotMe = Array(100).fill(0); shotAi = Array(100).fill(0); cur = 44; turn = 'you'; msg = 'Ziel wählen, Mitte: Feuer'; over = false; tq = [] }
+  reset();
+  function aiShot(){
+    let t;
+    while(tq.length){ const c = tq.shift(); if(!shotAi[c]){ t = c; break } }
+    if(t == null){
+      let cand = [...Array(100).keys()].filter(i => !shotAi[i] && ((i % 10) + (i / 10 | 0)) % 2 === 0);
+      if(!cand.length) cand = [...Array(100).keys()].filter(i => !shotAi[i]);
+      t = cand[Math.floor(Math.random() * cand.length)];
+    }
+    if(me.g[t]){
+      shotAi[t] = 2;
+      if(!sunk(me, shotAi, me.g[t])){ const x = t % 10, y = t / 10 | 0; [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => { const a = x + dx, b = y + dy; if(a >= 0 && a < 10 && b >= 0 && b < 10 && !shotAi[b * 10 + a]) tq.unshift(b * 10 + a) }) }
+      msg = sunk(me, shotAi, me.g[t]) ? 'Dein Schiff wurde versenkt' : 'Du wurdest getroffen';
+      if(allSunk(me, shotAi)){ over = true; msg = 'Computer gewinnt' }
+    } else { shotAi[t] = 1; msg = 'Computer trifft Wasser' }
+    turn = 'you';
+  }
+  function grid(g, x0, fleet, shots, showShips){
+    for(let i = 0; i < 100; i++){
+      const x = x0 + (i % 10) * cs, y = gy + (i / 10 | 0) * cs;
+      const isShip = fleet.g[i], sk = isShip && sunk(fleet, shots, isShip);
+      g.fillStyle = sk ? '#4a4d52' : (showShips && isShip) ? '#8a9098' : '#cfe6f7'; g.fillRect(x, y, cs, cs);
+      g.strokeStyle = '#9cc3e0'; g.lineWidth = .7; g.strokeRect(x + .35, y + .35, cs - .7, cs - .7);
+      if(shots[i] === 1) gDot(g, x + cs / 2, y + cs / 2, cs * .14, '#fff');
+      if(shots[i] === 2){ g.strokeStyle = '#e8453c'; g.lineWidth = 2.2; g.beginPath(); g.moveTo(x + 4, y + 4); g.lineTo(x + cs - 4, y + cs - 4); g.moveTo(x + cs - 4, y + 4); g.lineTo(x + 4, y + cs - 4); g.stroke() }
+    }
+  }
+  const left = (f, sh) => f.ships.filter(s => !s.every(c => sh[c] === 2)).length;
+  return {
+    update(dt){ if(turn === 'ai' && !over){ wait -= dt; if(wait <= 0) aiShot() } },
+    wheel(n){ cur = (cur + n + 100) % 100 },
+    skip(d){ cur = (cur + d * 10 + 100) % 100 },
+    center(){
+      if(over){ reset(); return }
+      if(turn !== 'you' || shotMe[cur]) return;
+      if(ai.g[cur]){ shotMe[cur] = 2; msg = sunk(ai, shotMe, ai.g[cur]) ? 'Versenkt!' : 'Treffer!'; if(allSunk(ai, shotMe)){ over = true; msg = 'Du gewinnst!'; hiSet('naval', 1); return } }
+      else { shotMe[cur] = 1; msg = 'Wasser' }
+      turn = 'ai'; wait = .8;
+    },
+    draw(g){
+      g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+      gHud(g, W, '', '', '');
+      gText(g, `Deine Flotte · ${left(me, shotAi)} Schiffe`, gx[0], gy - 9, 11, '#4d4d4d', 'left', 600);
+      gText(g, `Gegner · ${left(ai, shotMe)} Schiffe`, gx[1], gy - 9, 11, '#4d4d4d', 'left', 600);
+      grid(g, gx[0], me, shotAi, true);
+      grid(g, gx[1], ai, shotMe, over);
+      if(!over && turn === 'you') gRing(g, gx[1] + (cur % 10) * cs + 1, gy + (cur / 10 | 0) * cs + 1, cs - 2, cs - 2, '#f2a03d', 2);
+      gText(g, turn === 'ai' && !over ? 'Computer zielt…' : msg, W / 2, gy + cs * 10 + 16, 14, '#000', 'center');
+      if(over) gBanner(g, W, H, [msg, 'Mitte: neues Spiel']);
+    }
+  };
+},
+
+/* Mini Golf: 9 Bahnen. Rad zielt, Mitte startet die Kraftanzeige, Mitte schlägt */
+golf(W, H){
+  const HOLES = [
+    {s:[.12, .5], h:[.86, .5], o:[], par:2},
+    {s:[.12, .82], h:[.88, .2], o:[[.45, 0, .1, .62]], par:3},
+    {s:[.1, .5], h:[.9, .5], o:[[.3, .25, .06, .5], [.6, 0, .06, .35], [.6, .65, .06, .35]], par:3},
+    {s:[.15, .85], h:[.85, .2], o:[[.4, .4, .6, .6]], par:3},
+    {s:[.1, .15], h:[.92, .85], o:[[.25, 0, .06, .7], [.5, .3, .06, .7], [.75, 0, .06, .7]], par:4},
+    {s:[.1, .5], h:[.9, .5], o:[[.4, .3, .2, .4]], par:2},
+    {s:[.08, .5], h:[.93, .5], o:[[.3, .2, .08, .15], [.3, .65, .08, .15], [.55, .42, .08, .16], [.75, .2, .08, .15], [.75, .65, .08, .15]], par:3},
+    {s:[.1, .2], h:[.1, .8], o:[[0, .4, .75, .2]], par:3},
+    {s:[.1, .2], h:[.9, .8], o:[[.35, 0, .3, .42], [.35, .58, .3, .42]], par:3}
+  ];
+  const fx = 10, fy = 28, fw = W - 20, fh = H - fy - 26, R = 4.5;
+  const P = ([x, y]) => ({x:fx + x * fw, y:fy + y * fh});
+  let hole, ball, vel, aim, phase, power = 0, pt = 0, strokes, card, segs, rects, cup, wait = 0;
+  function load(i){
+    hole = i; const d = HOLES[i];
+    ball = P(d.s); cup = P(d.h); vel = {x:0, y:0}; aim = Math.atan2(cup.y - ball.y, cup.x - ball.x); phase = 'aim'; strokes = 0;
+    rects = d.o.map(([x, y, w, h]) => ({x:fx + x * fw, y:fy + y * fh, w:w * fw, h:h * fh}));
+    segs = [];
+    const addR = r => { const a = {x:r.x, y:r.y}, b = {x:r.x + r.w, y:r.y}, c = {x:r.x + r.w, y:r.y + r.h}, e = {x:r.x, y:r.y + r.h}; segs.push([a, b], [b, c], [c, e], [e, a]) };
+    addR({x:fx, y:fy, w:fw, h:fh}); rects.forEach(addR);
+  }
+  function reset(){ card = []; load(0) }
+  reset();
+  function physics(dt){
+    const sp0 = Math.hypot(vel.x, vel.y), n = Math.ceil(sp0 * dt / 2) + 1;
+    for(let k = 0; k < n; k++){
+      const h = dt / n; ball.x += vel.x * h; ball.y += vel.y * h;
+      for(const [a, b] of segs){
+        const abx = b.x - a.x, aby = b.y - a.y, t = clamp(((ball.x - a.x) * abx + (ball.y - a.y) * aby) / (abx * abx + aby * aby), 0, 1);
+        const qx = a.x + abx * t, qy = a.y + aby * t, dx = ball.x - qx, dy = ball.y - qy, d = Math.hypot(dx, dy);
+        if(d < R && d > 0){ const nx = dx / d, ny = dy / d, vn = vel.x * nx + vel.y * ny; ball.x = qx + nx * R; ball.y = qy + ny * R; if(vn < 0){ vel.x -= 1.8 * vn * nx; vel.y -= 1.8 * vn * ny } }
+      }
+      const sp = Math.hypot(vel.x, vel.y), dc = Math.hypot(ball.x - cup.x, ball.y - cup.y);
+      if(dc < 6.5 && sp < 280){ phase = 'sunk'; card[hole] = strokes; vel = {x:0, y:0}; ball = {...cup}; wait = 1.4; return }
+    }
+    const sp = Math.hypot(vel.x, vel.y), ns = Math.max(0, sp - (70 + sp * .9) * dt);
+    if(ns < 4){
+      vel = {x:0, y:0};
+      if(strokes >= 8){ phase = 'sunk'; card[hole] = 9; wait = 1.2; return }
+      phase = 'aim'; aim = Math.atan2(cup.y - ball.y, cup.x - ball.x);
+    } else { vel.x *= ns / sp; vel.y *= ns / sp }
+  }
+  const total = () => card.reduce((a, b) => a + (b || 0), 0), parSum = n => HOLES.slice(0, n).reduce((a, h) => a + h.par, 0);
+  return {
+    update(dt){
+      if(phase === 'roll') physics(dt);
+      else if(phase === 'power'){ pt += dt; power = (1 - Math.cos(pt * 3.2)) / 2 }
+      else if(phase === 'sunk'){ wait -= dt; if(wait <= 0){ if(hole < 8) load(hole + 1); else { phase = 'done'; const t = total(); if(!LS.get('kr_hi_golf') || t < hiGet('golf')) LS.set('kr_hi_golf', String(t)) } } }
+    },
+    wheel(n){ if(phase === 'aim') aim += n * .055 },
+    center(){
+      if(phase === 'done'){ reset(); return }
+      if(phase === 'aim'){ phase = 'power'; pt = 0; power = 0; return }
+      if(phase === 'power'){ const v = 40 + 560 * power; vel = {x:Math.cos(aim) * v, y:Math.sin(aim) * v}; strokes++; phase = 'roll' }
+    },
+    draw(g){
+      g.fillStyle = '#1f6b3a'; g.fillRect(0, 0, W, H);
+      gHud(g, W, `Bahn ${hole + 1}/9 · Par ${HOLES[hole].par}`, `Schläge ${strokes}`, `Total ${total()}`);
+      for(let i = 0; i < 10; i++){ g.fillStyle = i % 2 ? '#5cb85c' : '#55b055'; g.fillRect(fx + i * fw / 10, fy, fw / 10 + .5, fh) }
+      g.strokeStyle = '#7a4a1f'; g.lineWidth = 4; g.strokeRect(fx - 2, fy - 2, fw + 4, fh + 4);
+      rects.forEach(r => { g.fillStyle = '#8b5a2b'; g.fillRect(r.x, r.y, r.w, r.h); g.fillStyle = 'rgba(255,255,255,.15)'; g.fillRect(r.x, r.y, r.w, 2) });
+      gDot(g, cup.x, cup.y, 7, '#111');
+      g.fillStyle = '#444'; g.fillRect(cup.x - .8, cup.y - 24, 1.6, 24); g.fillStyle = '#e8453c'; g.beginPath(); g.moveTo(cup.x + .8, cup.y - 24); g.lineTo(cup.x + 12, cup.y - 20); g.lineTo(cup.x + .8, cup.y - 16); g.fill();
+      if(phase === 'aim' || phase === 'power'){
+        g.strokeStyle = 'rgba(255,255,255,.8)'; g.setLineDash([3, 4]); g.lineWidth = 1.5;
+        g.beginPath(); g.moveTo(ball.x, ball.y); g.lineTo(ball.x + Math.cos(aim) * 50, ball.y + Math.sin(aim) * 50); g.stroke(); g.setLineDash([]);
+      }
+      gDot(g, ball.x + 1, ball.y + 1.5, R, 'rgba(0,0,0,.3)'); gDot(g, ball.x, ball.y, R, '#fff');
+      const py = H - 15;
+      if(phase === 'power'){
+        g.fillStyle = '#f1f1f1'; g.fillRect(60, py - 5, W - 120, 10);
+        const gr = g.createLinearGradient(60, 0, W - 60, 0); gr.addColorStop(0, '#56b848'); gr.addColorStop(.6, '#f2c62f'); gr.addColorStop(1, '#e8453c');
+        g.fillStyle = gr; g.fillRect(60, py - 5, (W - 120) * power, 10); g.strokeStyle = '#333'; g.lineWidth = 1; g.strokeRect(60.5, py - 4.5, W - 121, 9);
+      } else gText(g, phase === 'aim' ? 'Rad: zielen · Mitte: Kraft' : phase === 'sunk' ? (strokes === 1 ? 'Hole in One!' : 'Eingelocht!') : '', W / 2, py, 12, '#fff', 'center');
+      if(phase === 'done'){ const d = total() - parSum(9); gBanner(g, W, H, [`Total ${total()} (${d > 0 ? '+' : ''}${d})`, 'Best ' + hiGet('golf'), 'Mitte: neue Runde']) }
+    }
+  };
+},
+
+/* Dice: Würfelpoker mit 5 Würfeln und 13 Feldern, drei Würfe pro Runde */
+dice(W, H){
+  const CATS = ['Einer', 'Zweier', 'Dreier', 'Vierer', 'Fünfer', 'Sechser', 'Dreierpasch', 'Viererpasch', 'Full House', 'Kleine Strasse', 'Grosse Strasse', 'Fünf Gleiche', 'Chance'];
+  let dv, hold, rolls, sc, sel, over, anim = 0;
+  function score(c, d){
+    const cnt = [0, 0, 0, 0, 0, 0, 0]; d.forEach(v => cnt[v]++);
+    const sum = d.reduce((a, b) => a + b, 0), mx = Math.max(...cnt), has = q => q.every(v => cnt[v]);
+    switch(c){
+      case 6: return mx >= 3 ? sum : 0;
+      case 7: return mx >= 4 ? sum : 0;
+      case 8: return cnt.includes(3) && cnt.includes(2) ? 25 : 0;
+      case 9: return has([1, 2, 3, 4]) || has([2, 3, 4, 5]) || has([3, 4, 5, 6]) ? 30 : 0;
+      case 10: return has([1, 2, 3, 4, 5]) || has([2, 3, 4, 5, 6]) ? 40 : 0;
+      case 11: return mx === 5 ? 50 : 0;
+      case 12: return sum;
+      default: return cnt[c + 1] * (c + 1);
+    }
+  }
+  const upper = () => sc.slice(0, 6).reduce((a, b) => a + (b || 0), 0);
+  const total = () => sc.reduce((a, b) => a + (b || 0), 0) + (upper() >= 63 ? 35 : 0);
+  const focus = () => [0, 1, 2, 3, 4, 'roll', ...CATS.map((_, i) => i).filter(i => sc[i] == null).map(i => 'c' + i)];
+  function reset(){ dv = [1, 2, 3, 4, 5]; hold = [false, false, false, false, false]; rolls = 0; sc = Array(13).fill(null); sel = 5; over = false }
+  reset();
+  const ds = 44, gap = 8, dx0 = 10, dy0 = 32, btnX = dx0 + 5 * (ds + gap) + 4, btnW = W - btnX - 10;
+  function drawDie(g, v, x, y, held, on){
+    g.fillStyle = held ? '#dcefff' : '#fff'; rr(g, x, y, ds, ds, 7); g.fill();
+    g.strokeStyle = held ? '#1584D3' : '#888'; g.lineWidth = held ? 2 : 1; g.stroke();
+    const P = {1:[[.5, .5]], 2:[[.28, .28], [.72, .72]], 3:[[.28, .28], [.5, .5], [.72, .72]], 4:[[.28, .28], [.72, .28], [.28, .72], [.72, .72]], 5:[[.28, .28], [.72, .28], [.5, .5], [.28, .72], [.72, .72]], 6:[[.28, .25], [.72, .25], [.28, .5], [.72, .5], [.28, .75], [.72, .75]]}[v];
+    P.forEach(([a, b]) => gDot(g, x + a * ds, y + b * ds, ds * .085, '#111'));
+    if(held) gText(g, 'HOLD', x + ds / 2, y + ds + 8, 9, '#1584D3', 'center');
+    if(on) gRing(g, x, y, ds, ds, '#37a7f0', 8);
+  }
+  return {
+    update(dt){ if(anim > 0){ anim -= dt; dv = dv.map((v, i) => hold[i] ? v : 1 + Math.floor(Math.random() * 6)) } },
+    wheel(n){ const f = focus(); sel = (sel + n + f.length) % f.length },
+    center(){
+      if(over){ reset(); return }
+      const f = focus()[sel];
+      if(typeof f === 'number'){ if(rolls > 0 && rolls < 3) hold[f] = !hold[f]; return }
+      if(f === 'roll'){ if(rolls < 3 && anim <= 0){ rolls++; anim = .45; if(rolls === 3) setTimeout(() => { if(focus()[sel] === 'roll') sel = 6 }, 500) } return }
+      if(rolls === 0 || anim > 0) return;
+      const c = +f.slice(1); sc[c] = score(c, dv); rolls = 0; hold = hold.map(() => false); sel = 5;
+      if(sc.every(v => v != null)){ over = true; hiSet('dice', total()) }
+    },
+    draw(g){
+      g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+      gHud(g, W, '', `Wurf ${rolls}/3`, 'Total ' + total());
+      const f = focus()[sel];
+      dv.forEach((v, i) => drawDie(g, v, dx0 + i * (ds + gap), dy0, hold[i], f === i));
+      const can = rolls < 3;
+      if(f === 'roll'){ const gr = g.createLinearGradient(0, dy0, 0, dy0 + ds); gr.addColorStop(0, '#3EABE3'); gr.addColorStop(1, '#1584D3'); g.fillStyle = gr }
+      else g.fillStyle = can ? '#e9e9e9' : '#f5f5f5';
+      rr(g, btnX, dy0, btnW, ds, 8); g.fill();
+      gText(g, 'Würfeln', btnX + btnW / 2, dy0 + ds / 2, 15, f === 'roll' ? '#fff' : can ? '#000' : '#aaa', 'center');
+      const ty = dy0 + ds + 20, rh = Math.min(24, (H - ty - 26) / 7), colW = (W - 20) / 2;
+      CATS.forEach((name, i) => {
+        const col = i < 6 ? 0 : 1, row = i < 6 ? i : i - 6, x = 10 + col * colW, y = ty + row * rh, on = f === 'c' + i;
+        if(on){ const gr = g.createLinearGradient(0, y, 0, y + rh); gr.addColorStop(0, '#3EABE3'); gr.addColorStop(1, '#1584D3'); g.fillStyle = gr; g.fillRect(x, y, colW - 6, rh) }
+        gText(g, name, x + 6, y + rh / 2, 13, on ? '#fff' : '#000', 'left', 600);
+        const v = sc[i] != null ? String(sc[i]) : rolls > 0 ? String(score(i, dv)) : '';
+        gText(g, v, x + colW - 12, y + rh / 2, 13, on ? '#fff' : sc[i] != null ? '#000' : '#9a9a9a', 'right');
+      });
+      gText(g, `Oben ${upper()}/63 · Bonus ${upper() >= 63 ? 35 : 0}`, 16, ty + 6 * rh + rh / 2, 12, '#6b6b6b', 'left', 600);
+      if(over) gBanner(g, W, H, ['Total ' + total(), 'Best ' + hiGet('dice'), 'Mitte: neues Spiel']);
+    }
+  };
+},
+
+/* Maze (wie auf dem Nano 4G): Kugel durchs Labyrinth. Neigen (nach Mitte drücken) oder Rad ↕ und Vor/Zurück ↔ */
+maze(W, H){
+  let level = 1, cols, rows, cs, ox, oy, wall, pos, rx, ry, t0, done, tiltOn = false, base = null, tx = 0, ty = 0, moveT = 0, best;
+  const onTilt = e => { if(e.beta == null) return; if(base == null) base = e.beta; tx = e.gamma || 0; ty = e.beta - base };
+  function gen(){
+    cols = Math.min(18, 6 + level * 2); cs = Math.floor((W - 16) / cols); rows = Math.max(4, Math.floor((H - 36) / cs));
+    ox = (W - cols * cs) / 2; oy = 26 + ((H - 30) - rows * cs) / 2;
+    wall = Array(cols * rows).fill(15);
+    const seen = new Set([0]), st = [0];
+    while(st.length){
+      const c = st[st.length - 1], x = c % cols, y = c / cols | 0;
+      const nb = [[0, -1, 1, 4], [1, 0, 2, 8], [0, 1, 4, 1], [-1, 0, 8, 2]].filter(([dx, dy]) => { const a = x + dx, b = y + dy; return a >= 0 && a < cols && b >= 0 && b < rows && !seen.has(b * cols + a) });
+      if(!nb.length){ st.pop(); continue }
+      const [dx, dy, w1, w2] = nb[Math.floor(Math.random() * nb.length)], n = (y + dy) * cols + x + dx;
+      wall[c] &= ~w1; wall[n] &= ~w2; seen.add(n); st.push(n);
+    }
+    pos = {x:0, y:0}; rx = 0; ry = 0; t0 = performance.now(); done = false;
+  }
+  gen();
+  function tryMove(dx, dy){
+    if(done) return;
+    const i = pos.y * cols + pos.x, bit = dx === 1 ? 2 : dx === -1 ? 8 : dy === 1 ? 4 : 1;
+    if(wall[i] & bit) return;
+    pos.x += dx; pos.y += dy;
+    if(pos.x === cols - 1 && pos.y === rows - 1){ done = (performance.now() - t0) / 1000; hiSet('maze', level) }
+  }
+  return {
+    exit(){ removeEventListener('deviceorientation', onTilt) },
+    update(dt){
+      rx += (pos.x - rx) * Math.min(1, dt * 18); ry += (pos.y - ry) * Math.min(1, dt * 18);
+      if(!tiltOn || done) return;
+      moveT -= dt; if(moveT > 0) return;
+      const ax = Math.abs(tx) > 10 ? Math.sign(tx) : 0, ay = Math.abs(ty) > 10 ? Math.sign(ty) : 0;
+      if(Math.abs(tx) >= Math.abs(ty)){ if(ax) tryMove(ax, 0); else if(ay) tryMove(0, ay) } else { if(ay) tryMove(0, ay); else if(ax) tryMove(ax, 0) }
+      moveT = .11;
+    },
+    wheel(n){ tryMove(0, n) },
+    skip(d){ tryMove(d, 0) },
+    center(){
+      if(done){ level++; gen(); return }
+      if(tiltOn){ base = null; return }   // neu ausrichten
+      const on = () => { tiltOn = true; base = null; addEventListener('deviceorientation', onTilt) };
+      try{
+        if(window.DeviceOrientationEvent?.requestPermission) DeviceOrientationEvent.requestPermission().then(r => { if(r === 'granted') on(); else toast('Neigen nicht erlaubt – Rad benutzen') }).catch(() => toast('Neigen nicht verfügbar'));
+        else if(window.DeviceOrientationEvent) on();
+      }catch{}
+    },
+    draw(g){
+      g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+      const t = done || (performance.now() - t0) / 1000;
+      gHud(g, W, 'Level ' + level, tiltOn ? 'Neigen · Mitte: ausrichten' : 'Mitte: Neigen an', t.toFixed(1) + ' s');
+      g.fillStyle = '#c8f0c0'; g.fillRect(ox + (cols - 1) * cs, oy + (rows - 1) * cs, cs, cs);
+      g.strokeStyle = '#333'; g.lineWidth = 2; g.lineCap = 'square'; g.beginPath();
+      for(let i = 0; i < wall.length; i++){
+        const x = ox + (i % cols) * cs, y = oy + (i / cols | 0) * cs, w = wall[i];
+        if(w & 1){ g.moveTo(x, y); g.lineTo(x + cs, y) }
+        if(w & 8){ g.moveTo(x, y); g.lineTo(x, y + cs) }
+        if((i % cols) === cols - 1 && (w & 2)){ g.moveTo(x + cs, y); g.lineTo(x + cs, y + cs) }
+        if((i / cols | 0) === rows - 1 && (w & 4)){ g.moveTo(x, y + cs); g.lineTo(x + cs, y + cs) }
+      }
+      g.stroke(); g.lineCap = 'butt';
+      const bx = ox + rx * cs + cs / 2, by = oy + ry * cs + cs / 2;
+      gDot(g, bx + 1, by + 1.5, cs * .3, 'rgba(0,0,0,.25)');
+      const gr = g.createRadialGradient(bx - cs * .1, by - cs * .1, 1, bx, by, cs * .3); gr.addColorStop(0, '#9fd3ff'); gr.addColorStop(1, '#1584D3');
+      gDot(g, bx, by, cs * .3, gr);
+      if(done) gBanner(g, W, H, [`Geschafft in ${done.toFixed(1)} s`, 'Mitte: nächstes Level']);
+    }
+  };
+}
+});
+
+const GAME_LIST = [['backgammon', 'Backgammon'], ['brick', 'Brick'], ['chess', 'Chess'], ['halma', 'Chinese Checkers'], ['dice', 'Dice'],
+  ['mahjong', 'Mahjong'], ['maze', 'Maze'], ['golf', 'Mini Golf'], ['quiz', 'Music Quiz'], ['naval', 'Naval Battle'], ['parachute', 'Parachute'],
+  ['reversi', 'Reversi'], ['solitaire', 'Solitaire'], ['sudoku', 'Sudoku'], ['holdem', "Texas Hold'em"]];
 function extrasMenu(){ return Menu('Extras', {items:[{title:'Games', push:gamesMenu}]}) }
 function gamesMenu(){ return Menu('Games', {items:GAME_LIST.map(([k, title]) => ({title, push:() => ({kind:'game', title, key:k})}))}) }
 function buildGame(s, pane){
@@ -1710,9 +2815,9 @@ const endWheel = e => {
   if(Math.hypot(start.x, start.y) < start.R * .367) return centerBtn();
   const deg = Math.atan2(start.y, start.x) * 180 / Math.PI;
   if(deg >= -135 && deg < -45) menuBtn();
-  else if(deg >= -45 && deg < 45){ haptic(); if(!top().game?.noSkip) skip(1) }
+  else if(deg >= -45 && deg < 45){ haptic(); const g = top().game; if(g?.skip) g.skip(1); else if(!g?.noSkip) skip(1) }
   else if(deg >= 45 && deg < 135){ haptic(); const g = top().kind === 'game' && top().game; if(g?.pp) g.pp(); else togglePlay() }
-  else { haptic(); if(!top().game?.noSkip) skip(-1) }
+  else { haptic(); const g = top().game; if(g?.skip) g.skip(-1); else if(!g?.noSkip) skip(-1) }
 };
 W.addEventListener('pointerup', endWheel);
 W.addEventListener('pointercancel', endWheel);
